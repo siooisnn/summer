@@ -81,6 +81,43 @@ TOOLS = [
         },
         "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
     },
+    {
+        "name": "read_xiaoshu_by_date",
+        "description": "Read xiaoshu diary entries by exact date. Supports 6.17, 6月17日, and 2026-06-17.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
+        "name": "read_layer",
+        "description": "Read one summer layer. layer can be lixia/xiaoman/mangzhong/xiazhi/xiaoshu/rain/sea.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layer": {"type": "string"},
+                "limit": {"type": "integer", "default": 50},
+                "min_weight": {"type": "integer", "default": 1},
+                "date_from": {"type": "string", "default": ""},
+                "date_to": {"type": "string", "default": ""},
+                "include_closed": {"type": "boolean", "default": False},
+            },
+            "required": ["layer"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
+        "name": "search_structured",
+        "description": "Structured summer search with layer/date/title/content/score. Exact date matches are prioritized.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 8}},
+            "required": ["query"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
 ]
 
 
@@ -238,6 +275,22 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
             hits = store.search(str(args["query"]), limit=int(args.get("limit") or 8))
             text = "\n\n".join(f"[{h.score}] {h.source}\n{h.text}" for h in hits) or "没有找到。"
             return tool_text(text)
+        if name == "read_xiaoshu_by_date":
+            result = store.read_xiaoshu_by_date(str(args["query"]))
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "read_layer":
+            result = store.read_layer(
+                layer=str(args["layer"]),
+                limit=int(args.get("limit") or 50),
+                min_weight=int(args.get("min_weight") or 1),
+                date_from=str(args.get("date_from") or ""),
+                date_to=str(args.get("date_to") or ""),
+                include_closed=bool(args.get("include_closed") or False),
+            )
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "search_structured":
+            result = store.search_structured(str(args["query"]), limit=int(args.get("limit") or 8))
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
         raise ValueError(f"unknown tool: {name}")
 
     def handle_api_post(self, path: str) -> None:

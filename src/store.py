@@ -95,6 +95,24 @@ def score_text(text: str, terms: list[str]) -> int:
     return sum(lower.count(term.lower()) for term in terms)
 
 
+def parse_date_mentions(query: str) -> list[str]:
+    year = cst_today()[:4]
+    dates: list[str] = []
+
+    def push(raw_year: str | None, month: str, day: str) -> None:
+        yyyy = raw_year or year
+        dates.append(f"{yyyy}-{month.zfill(2)}-{day.zfill(2)}")
+
+    for match in re.finditer(r"(20\d{2})-(\d{1,2})-(\d{1,2})", query):
+        push(match.group(1), match.group(2), match.group(3))
+    for match in re.finditer(r"(?:^|[^\d])(\d{1,2})[.-](\d{1,2})(?:[^\d]|$)", query):
+        push(None, match.group(1), match.group(2))
+    for match in re.finditer(r"(\d{1,2})月(\d{1,2})日?", query):
+        push(None, match.group(1), match.group(2))
+
+    return list(dict.fromkeys(dates))
+
+
 class SummerStore:
     def __init__(self, data_dir: Path = DATA_DIR):
         self.data_dir = data_dir
@@ -181,6 +199,51 @@ class SummerStore:
 
     def xiaoshu_items(self, limit: int = 5) -> list[dict[str, Any]]:
         return load_jsonl(self.data_dir / "xiaoshu.jsonl")[-limit:]
+
+    def read_xiaoshu_by_date(self, query: str) -> dict[str, Any]:
+        dates = parse_date_mentions(query)
+        rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
+        hits = [row for row in rows if str(row.get("date") or "") in dates]
+        return {"dates": dates, "items": hits, "count": len(hits)}
+
+    def read_layer(
+        self,
+        layer: str,
+        limit: int = 50,
+        min_weight: int = 1,
+        date_from: str = "",
+        date_to: str = "",
+        include_closed: bool = False,
+    ) -> dict[str, Any]:
+        limit = max(1, min(200, int(limit or 50)))
+
+        def in_range(item: dict[str, Any]) -> bool:
+            item_date = str(item.get("date") or "")
+            if date_from and item_date and item_date < date_from:
+                return False
+            if date_to and item_date and item_date > date_to:
+                return False
+            return True
+
+        if layer in LAYER_FILENAMES:
+            return {"layer": layer, "type": "document", "content": self.layer_text(layer), "count": 1}
+        if layer == "xiazhi":
+            items = [
+                item for item in read_json(self.data_dir / "xiazhi.json", [])
+                if int(item.get("weight") or 5) >= int(min_weight or 1) and in_range(item)
+            ]
+            return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
+        if layer == "xiaoshu":
+            items = [item for item in load_jsonl(self.data_dir / "xiaoshu.jsonl") if in_range(item)]
+            items = sorted(items, key=lambda item: str(item.get("date") or ""), reverse=True)
+            return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
+        if layer == "rain":
+            items = self.rain_items(include_closed=include_closed)
+            return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
+        if layer in {"sea", "sunny", "sunny_file"}:
+            items = self.sunny_files()
+            return {"layer": "sea", "type": "items", "items": items[:limit], "count": len(items)}
+        raise ValueError(f"unknown layer: {layer}")
 
     def xiaoshu_recent_days(self, days: int = 7) -> list[dict[str, Any]]:
         rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
@@ -460,6 +523,58 @@ class SummerStore:
                 continue
             hits.append(SearchHit(source=str(path.relative_to(WORKSPACE)), score=score, text=self._snippet(text, terms)))
         return sorted(hits, key=lambda h: h.score, reverse=True)[:limit]
+
+    def search_structured(self, query: str, limit: int = 8) -> dict[str, Any]:
+        terms = normalize_query(query)
+        dates = parse_date_mentions(query)
+        if not terms and not dates:
+            return {"query": query, "results": [], "count": 0}
+
+        results: list[dict[str, Any]] = []
+
+        def add(layer: str, item: dict[str, Any], source: str) -> None:
+            title = str(item.get("title") or "")
+            content = str(item.get("content") or "")
+            item_date = str(item.get("date") or "")
+            text = "\n".join([item_date, title, content, " ".join(map(str, item.get("tags") or []))])
+            score = score_text(text, terms) if terms else 0
+            if dates and item_date in dates:
+                score += 100
+            if score <= 0:
+                return
+            results.append({
+                "layer": layer,
+                "source": source,
+                "score": score,
+                "id": item.get("id"),
+                "date": item_date,
+                "title": title,
+                "content": content,
+            })
+
+        for layer, filename in LAYER_FILENAMES.items():
+            content = self.layer_text(layer)
+            score = score_text(content, terms)
+            if score > 0:
+                results.append({
+                    "layer": layer,
+                    "source": filename,
+                    "score": score,
+                    "date": "",
+                    "title": layer,
+                    "content": self._snippet(content, terms),
+                })
+
+        for item in read_json(self.data_dir / "xiazhi.json", []):
+            add("xiazhi", item, "xiazhi.json")
+        for item in load_jsonl(self.data_dir / "xiaoshu.jsonl"):
+            add("xiaoshu", item, "xiaoshu.jsonl")
+        for item in read_json(self.data_dir / "rain.json", []):
+            add("rain", item, "rain.json")
+
+        results.sort(key=lambda item: (int(item.get("score") or 0), str(item.get("date") or "")), reverse=True)
+        limited = results[: max(1, min(50, int(limit or 8)))]
+        return {"query": query, "dates": dates, "results": limited, "count": len(results)}
 
     @staticmethod
     def _snippet(text: str, terms: list[str]) -> str:
