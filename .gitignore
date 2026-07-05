@@ -1,0 +1,7 @@
+.summer-token.txt
+data/
+data-backups/
+.env
+__pycache__/
+*.pyc
+*.log

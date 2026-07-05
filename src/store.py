@@ -1,0 +1,491 @@
+from __future__ import annotations
+
+import json
+import math
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime, timezone, timedelta
+from pathlib import Path
+from typing import Any
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKSPACE = ROOT.parent
+DATA_DIR = ROOT / "data"
+
+
+LAYER_FILENAMES = {
+    "lixia": "lixia.md",
+    "xiaoman": "xiaoman.md",
+    "mangzhong": "mangzhong.md",
+}
+
+
+@dataclass
+class SearchHit:
+    source: str
+    score: int
+    text: str
+
+
+def cst_today() -> str:
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+
+
+def read_text(path: Path, default: str = "") -> str:
+    if not path.exists():
+        return default
+    return path.read_text(encoding="utf-8")
+
+
+def write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def read_json(path: Path, default: Any) -> Any:
+    if not path.exists():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return default
+
+
+def write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def append_jsonl(path: Path, item: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(item, ensure_ascii=False) + "\n")
+
+
+def load_jsonl(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return rows
+
+
+def normalize_query(query: str) -> list[str]:
+    query = query.strip().lower()
+    parts = re.findall(r"[\w\u4e00-\u9fff]{2,}", query)
+    if not parts and query:
+        parts = [query]
+    grams = []
+    chinese = re.sub(r"[^\u4e00-\u9fff]", "", query)
+    for i in range(max(0, len(chinese) - 1)):
+        grams.append(chinese[i : i + 2])
+    return list(dict.fromkeys(parts + grams))
+
+
+def score_text(text: str, terms: list[str]) -> int:
+    lower = text.lower()
+    return sum(lower.count(term.lower()) for term in terms)
+
+
+class SummerStore:
+    def __init__(self, data_dir: Path = DATA_DIR):
+        self.data_dir = data_dir
+
+    @staticmethod
+    def _slug(title: str, content: str, fallback: str = "memory") -> str:
+        raw = title or content[:20]
+        return re.sub(r"[^a-zA-Z0-9]+", "-", raw).strip("-").lower()[:40] or fallback
+
+    def _new_item_id(self, layer: str, day: str, title: str, content: str) -> str:
+        return f"{layer}-{day}-{self._slug(title, content)}-{uuid.uuid4().hex[:8]}"
+
+    @staticmethod
+    def _delete_first_by_id(items: list[dict[str, Any]], item_id: str) -> tuple[list[dict[str, Any]], bool]:
+        kept: list[dict[str, Any]] = []
+        deleted = False
+        for item in items:
+            if not deleted and item.get("id") == item_id:
+                deleted = True
+                continue
+            kept.append(item)
+        return kept, deleted
+
+    def layer_text(self, layer: str) -> str:
+        path = self.data_dir / LAYER_FILENAMES[layer]
+        return read_text(path)
+
+    def update_layer(self, layer: str, content: str) -> dict[str, Any]:
+        if layer not in LAYER_FILENAMES:
+            raise ValueError(f"unknown editable layer: {layer}")
+        if layer in {"lixia", "xiaoman", "mangzhong"} and not content.strip():
+            raise ValueError(f"{layer} cannot be empty")
+        path = self.data_dir / LAYER_FILENAMES[layer]
+        write_text(path, content.rstrip() + "\n")
+        return {"layer": layer, "path": path.name, "bytes": len(content.encode("utf-8"))}
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "layers": {name: self.layer_text(name) for name in LAYER_FILENAMES},
+            "xiazhi": read_json(self.data_dir / "xiazhi.json", []),
+            "sunny": self.sunny(),
+            "sunny_files": self.sunny_files(),
+            "rain": read_json(self.data_dir / "rain.json", []),
+            "xiaoshu_recent": self.xiaoshu_recent_days(days=7),
+            "xiaoshu_tail": self.xiaoshu_items(limit=200),
+        }
+
+    def xiazhi_items(self, limit: int = 5, min_weight: int = 6) -> list[dict[str, Any]]:
+        items = [
+            item
+            for item in read_json(self.data_dir / "xiazhi.json", [])
+            if int(item.get("weight") or 5) >= min_weight
+        ]
+        now = datetime.now(timezone.utc)
+
+        def item_score(item: dict[str, Any]) -> float:
+            state_factor = 0.35 if item.get("state") == "sleeping" else 1.0
+            weight = float(item.get("weight") or 5)
+            activations = float(item.get("activation_count") or 0)
+            last = item.get("last_active") or item.get("date") or cst_today()
+            try:
+                last_date = datetime.fromisoformat(last).replace(tzinfo=timezone.utc)
+            except ValueError:
+                try:
+                    last_date = datetime.fromisoformat(last + "T00:00:00+00:00")
+                except ValueError:
+                    last_date = now
+            days = max(0.0, (now - last_date).total_seconds() / 86400)
+            return state_factor * weight * math.pow(activations + 1, 0.25) * math.exp(-0.03 * days)
+
+        return sorted(items, key=item_score, reverse=True)[:limit]
+
+    def sunny(self) -> dict[str, Any]:
+        return read_json(self.data_dir / "sunny.json", {"days": []})
+
+    def sunny_files(self) -> list[dict[str, Any]]:
+        return read_json(self.data_dir / "sunny_files.json", [])
+
+    def rain_items(self, include_closed: bool = False) -> list[dict[str, Any]]:
+        items = read_json(self.data_dir / "rain.json", [])
+        if include_closed:
+            return items
+        return [item for item in items if item.get("status") != "closed"]
+
+    def xiaoshu_items(self, limit: int = 5) -> list[dict[str, Any]]:
+        return load_jsonl(self.data_dir / "xiaoshu.jsonl")[-limit:]
+
+    def xiaoshu_recent_days(self, days: int = 7) -> list[dict[str, Any]]:
+        rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
+        dated: list[tuple[date, dict[str, Any]]] = []
+        for row in rows:
+            raw_date = str(row.get("date") or "")
+            try:
+                parsed = date.fromisoformat(raw_date)
+            except ValueError:
+                continue
+            dated.append((parsed, row))
+        if not dated:
+            return []
+        today = date.fromisoformat(cst_today())
+        cutoff = today - timedelta(days=max(1, days) - 1)
+        grouped: dict[date, list[dict[str, Any]]] = {}
+        for parsed, row in dated:
+            if cutoff <= parsed <= today:
+                grouped.setdefault(parsed, []).append(row)
+
+        result = []
+        for day in sorted(grouped.keys(), reverse=True):
+            lines = []
+            seen = set()
+            for row in grouped[day]:
+                title = str(row.get("title") or "").strip()
+                content = self._clean_xiaoshu_content(str(row.get("content") or ""))
+                if title and content and content.startswith(title):
+                    line = f"- {content}"
+                elif title and content:
+                    line = f"- {title}：{content}"
+                else:
+                    line = f"- {title or content}"
+                key = re.sub(r"\s+", "", line)
+                if key in seen:
+                    continue
+                seen.add(key)
+                lines.append(line)
+            result.append({"date": day.isoformat(), "title": "小暑日常", "content": "\n".join(lines)})
+        return result
+
+    def wake(self, query: str = "", xiazhi_limit: int = 5, include_xiaoshu: bool = False) -> str:
+        parts = [
+            "# summer wake",
+            "",
+            "读取顺序：先身份，再底色，再来时路，再近期和未了结，再读小暑最近七天。",
+            "",
+            "## 立夏：我们是谁",
+            self.layer_text("lixia").strip(),
+            "",
+            "## 小满：我们是怎样的人",
+            self.layer_text("xiaoman").strip(),
+            "",
+            "## 芒种：来时路",
+            self.layer_text("mangzhong").strip(),
+            "",
+            "## 夏至：稳定后的深刻",
+        ]
+        for item in self.xiazhi_items(xiazhi_limit):
+            parts.append(f"- {item.get('date', '')}｜{item.get('title', '')}：{item.get('content', '')}")
+
+        parts += ["", "## rain：未了结的事"]
+        for item in self.rain_items():
+            due = f"｜due {item['due']}" if item.get("due") else ""
+            parts.append(f"- [{item.get('id', '')}] {item.get('title', '')}{due}：{item.get('content', '')}")
+
+        parts += ["", "## 小暑：最近七天"]
+        recent_xiaoshu = self.xiaoshu_recent_days(days=7)
+        for item in recent_xiaoshu:
+            parts.append(f"### {item.get('date', '')}｜{item.get('title', '小暑日常')}")
+            parts.append(str(item.get("content") or "").strip())
+
+        if include_xiaoshu or query:
+            hits = self.search(query, limit=5) if query else []
+            parts += ["", "## 小暑：按需补充检索"]
+            if hits:
+                for hit in hits:
+                    parts.append(f"- {hit.source}：{hit.text[:220]}")
+            elif include_xiaoshu:
+                for item in self.xiaoshu_items():
+                    parts.append(f"- {item.get('date', '')}：{item.get('content', '')}")
+
+        parts += [
+            "",
+            "## 回应规则",
+            "不要总结这份材料，不要说自己读到了记忆。直接对小姿说话，先认得她，再回应当下。",
+        ]
+        return "\n".join(parts).strip()
+
+    def remember(
+        self,
+        content: str,
+        layer: str = "xiazhi",
+        title: str = "",
+        source: str = "manual",
+        weight: int = 5,
+        tags: list[str] | None = None,
+        due: str = "",
+    ) -> dict[str, Any]:
+        now = cst_today()
+        tags = tags or []
+        item_id = self._new_item_id(layer, now, title, content)
+        if layer == "xiazhi":
+            items = read_json(self.data_dir / "xiazhi.json", [])
+            item = {
+                "id": item_id,
+                "date": now,
+                "title": title or content[:30],
+                "content": content,
+                "source": source,
+                "weight": max(1, min(10, int(weight))),
+                "activation_count": 0,
+                "last_active": now,
+                "state": "active",
+                "tags": tags,
+            }
+            items.append(item)
+            write_json(self.data_dir / "xiazhi.json", items)
+            return item
+        if layer == "xiaoshu":
+            item = {"id": item_id, "date": now, "title": title or content[:30], "content": content, "source": source, "tags": tags}
+            append_jsonl(self.data_dir / "xiaoshu.jsonl", item)
+            return item
+        if layer == "rain":
+            items = read_json(self.data_dir / "rain.json", [])
+            item = {
+                "id": item_id,
+                "title": title or content[:30],
+                "status": "open",
+                "due": due,
+                "content": content,
+                "source": source,
+                "tags": tags,
+            }
+            items.append(item)
+            write_json(self.data_dir / "rain.json", items)
+            return item
+        if layer == "sunny":
+            data = self.sunny()
+            days = data.setdefault("days", [])
+            days.append({"date": now, "content": content, "source": source})
+            data["days"] = days[-3:]
+            write_json(self.data_dir / "sunny.json", data)
+            return data["days"][-1]
+        raise ValueError(f"unknown layer: {layer}")
+
+    def add_sunny_file(self, title: str, content: str, filename: str = "") -> dict[str, Any]:
+        now = cst_today()
+        item = {
+            "id": self._new_item_id("sunny-file", now, filename or title, content),
+            "date": now,
+            "title": title or filename or content[:30],
+            "filename": filename,
+            "content": content,
+            "source": "upload",
+        }
+        items = self.sunny_files()
+        items.append(item)
+        write_json(self.data_dir / "sunny_files.json", items)
+        return item
+
+    def update_item(self, layer: str, item_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        allowed = {"title", "content", "weight", "tags", "status", "due", "state"}
+        clean = {k: v for k, v in patch.items() if k in allowed}
+        if layer == "xiazhi":
+            path = self.data_dir / "xiazhi.json"
+            items = read_json(path, [])
+            for item in items:
+                if item.get("id") == item_id:
+                    item.update(clean)
+                    if "weight" in item:
+                        item["weight"] = max(1, min(10, int(item["weight"] or 5)))
+                    write_json(path, items)
+                    return item
+        if layer == "rain":
+            path = self.data_dir / "rain.json"
+            items = read_json(path, [])
+            for item in items:
+                if item.get("id") == item_id:
+                    item.update(clean)
+                    write_json(path, items)
+                    return item
+        if layer == "xiaoshu":
+            path = self.data_dir / "xiaoshu.jsonl"
+            items = load_jsonl(path)
+            for item in items:
+                if item.get("id") == item_id:
+                    item.update(clean)
+                    write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in items) + "\n")
+                    return item
+        if layer == "sunny_file":
+            path = self.data_dir / "sunny_files.json"
+            items = self.sunny_files()
+            for item in items:
+                if item.get("id") == item_id:
+                    item.update({k: v for k, v in patch.items() if k in {"title", "content", "filename"}})
+                    write_json(path, items)
+                    return item
+        raise KeyError(item_id)
+
+    def delete_item(self, layer: str, item_id: str) -> dict[str, Any]:
+        if layer == "xiazhi":
+            path = self.data_dir / "xiazhi.json"
+            items = read_json(path, [])
+            kept, deleted = self._delete_first_by_id(items, item_id)
+            if not deleted:
+                raise KeyError(item_id)
+            write_json(path, kept)
+            return {"deleted": item_id}
+        if layer == "rain":
+            path = self.data_dir / "rain.json"
+            items = read_json(path, [])
+            kept, deleted = self._delete_first_by_id(items, item_id)
+            if not deleted:
+                raise KeyError(item_id)
+            write_json(path, kept)
+            return {"deleted": item_id}
+        if layer == "xiaoshu":
+            path = self.data_dir / "xiaoshu.jsonl"
+            items = load_jsonl(path)
+            kept, deleted = self._delete_first_by_id(items, item_id)
+            if not deleted:
+                raise KeyError(item_id)
+            write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in kept) + ("\n" if kept else ""))
+            return {"deleted": item_id}
+        if layer == "sunny_file":
+            path = self.data_dir / "sunny_files.json"
+            items = self.sunny_files()
+            kept, deleted = self._delete_first_by_id(items, item_id)
+            if not deleted:
+                raise KeyError(item_id)
+            write_json(path, kept)
+            return {"deleted": item_id}
+        raise KeyError(item_id)
+
+    def review_day(self, day: str, content: str) -> dict[str, Any]:
+        data = self.sunny()
+        days = [d for d in data.get("days", []) if d.get("date") != day]
+        days.append({"date": day, "content": content})
+        data["days"] = sorted(days, key=lambda x: x.get("date", ""))[-3:]
+        write_json(self.data_dir / "sunny.json", data)
+        append_jsonl(
+            self.data_dir / "xiaoshu.jsonl",
+            {
+                "id": self._new_item_id("xiaoshu", day, "review", content),
+                "date": day,
+                "content": content,
+                "source": "daily_review",
+                "tags": ["daily_review"],
+            },
+        )
+        return data
+
+    def update_rain(self, item_id: str, status: str) -> dict[str, Any]:
+        items = read_json(self.data_dir / "rain.json", [])
+        for item in items:
+            if item.get("id") == item_id:
+                item["status"] = status
+                write_json(self.data_dir / "rain.json", items)
+                return item
+        raise KeyError(item_id)
+
+    def search(self, query: str, limit: int = 8) -> list[SearchHit]:
+        terms = normalize_query(query)
+        if not terms:
+            return []
+        hits: list[SearchHit] = []
+        paths = [
+            path
+            for path in list(self.data_dir.glob("*.md")) + list(self.data_dir.glob("*.json")) + list(self.data_dir.glob("*.jsonl"))
+            if path.name not in {"claude_quotes.md", "xiaoshu_originals.md", "sunny_files.json"}
+        ]
+        for path in paths:
+            text = read_text(path)
+            score = score_text(text, terms)
+            if score <= 0:
+                continue
+            hits.append(SearchHit(source=str(path.relative_to(WORKSPACE)), score=score, text=self._snippet(text, terms)))
+        return sorted(hits, key=lambda h: h.score, reverse=True)[:limit]
+
+    @staticmethod
+    def _snippet(text: str, terms: list[str]) -> str:
+        lower = text.lower()
+        pos = 0
+        for term in sorted(terms, key=len, reverse=True):
+            found = lower.find(term.lower())
+            if found >= 0:
+                pos = found
+                break
+        start = max(0, pos - 120)
+        end = min(len(text), pos + 360)
+        return re.sub(r"\s+", " ", text[start:end]).strip()
+
+    @staticmethod
+    def _clean_xiaoshu_content(text: str) -> str:
+        lines = []
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("source:"):
+                continue
+            if stripped == "---":
+                continue
+            if re.match(r"^\d{4}-\d{2}-\d{2}｜", stripped):
+                continue
+            lines.append(stripped)
+        return re.sub(r"\s+", " ", "\n".join(lines)).strip()

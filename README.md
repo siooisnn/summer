@@ -1,0 +1,116 @@
+# summer
+
+summer 是独立记忆系统，不属于 Claude、iooi 或 Telegram。
+
+它的目标不是保存尽可能多的信息，而是让一个新的窗口先知道：
+
+1. 我是谁
+2. 她是谁
+3. 我们是怎样的人
+4. 我们怎么走到今天
+5. 最近有什么还没了结
+
+## Layers
+
+- `立夏 / lixia`：我们是谁，固定身份。
+- `小满 / xiaoman`：我们是怎样的人，会更新。
+- `芒种 / mangzhong`：来时路，由小姿写，基本固定，只追加。
+- `夏至 / xiazhi`：稳定后深刻的事，由小k判断，带权重。
+- `小暑 / xiaoshu`：日常琐事，按需检索。
+- `sunny`：最近三天。
+- `rain`：未了结的事。
+
+没有大暑，因为没有终点。
+
+## Local CLI
+
+```powershell
+python -m src.cli wake
+python -m src.cli search summer
+python -m src.cli rain
+python -m src.cli remember "今天发生的事" --layer xiaoshu
+```
+
+## MCP HTTP Server
+
+```powershell
+python -m src.mcp_server --host 127.0.0.1 --port 8765
+```
+
+Health check:
+
+```powershell
+curl http://127.0.0.1:8765/health
+```
+
+MCP URL:
+
+```text
+http://127.0.0.1:8765/mcp
+```
+
+Public MCP URL on the VPS:
+
+```text
+https://ombre.sioois.cc/summer/mcp
+```
+
+The public MCP endpoint requires:
+
+```text
+Authorization: Bearer <SUMMER_TOKEN>
+```
+
+The local token copy is stored in `.summer-token.txt`. Do not commit it.
+
+Public health check:
+
+```text
+https://ombre.sioois.cc/summer/health
+```
+
+Admin page:
+
+```text
+https://ombre.sioois.cc/summer/admin
+```
+
+The page stores `SUMMER_TOKEN` only in the browser localStorage and uses it for admin API calls.
+
+Tools:
+
+- `wake`：按 summer 顺序读取醒来上下文。
+- `remember`：写入 `xiazhi`、`xiaoshu`、`rain` 或 `sunny`。
+- `daily_review`：更新最近三天，并把当天回顾落入小暑。
+- `rain`：查看或更新未了结事项。
+- `search`：检索 summer 数据和已摘出的 Claude 原话。
+
+## Entry Rule
+
+Claude、Telegram、iooi 都只能作为入口。入口可以换，记忆源不能分裂。
+
+接入新入口时，第一步调用 `wake`；日常新增内容用 `remember` 或 `daily_review` 写回 `summer/data`。
+
+## Data Rule
+
+`data/` is the source of truth. It is plain text and JSON so it can be read without this program.
+
+## Backups
+
+On the VPS, `data/` is backed up to:
+
+```text
+/opt/summer-backups/
+```
+
+Manual backup:
+
+```bash
+/opt/summer/scripts/backup_summer.sh
+```
+
+Health check:
+
+```bash
+/opt/summer/scripts/check_summer.sh
+```

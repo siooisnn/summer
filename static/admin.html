@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>summer</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f7f4ee;
+      --panel: #ffffff;
+      --line: #d8d1c7;
+      --text: #201d1a;
+      --muted: #6f685f;
+      --accent: #2f6b5f;
+      --accent-2: #8b4e3c;
+      --soft: #ece6dc;
+      --danger: #9b2f2f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      border-bottom: 1px solid var(--line);
+      background: rgba(247, 244, 238, 0.94);
+      backdrop-filter: blur(12px);
+    }
+    .topbar {
+      display: grid;
+      grid-template-columns: 1fr minmax(260px, 520px) auto;
+      gap: 12px;
+      align-items: center;
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 12px 18px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 680;
+      letter-spacing: 0;
+    }
+    main {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(360px, 0.65fr);
+      gap: 16px;
+    }
+    .tabs, .tools, .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    button, input, select, textarea {
+      font: inherit;
+      border: 1px solid var(--line);
+      background: #fff;
+      color: var(--text);
+      border-radius: 6px;
+    }
+    button {
+      min-height: 36px;
+      padding: 0 12px;
+      cursor: pointer;
+      background: #fff;
+    }
+    button.primary {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: white;
+    }
+    button.warn {
+      border-color: var(--accent-2);
+      color: var(--accent-2);
+    }
+    button.active {
+      border-color: var(--text);
+      background: var(--text);
+      color: white;
+    }
+    input, select {
+      min-height: 36px;
+      padding: 0 10px;
+    }
+    textarea {
+      width: 100%;
+      min-height: 520px;
+      padding: 12px;
+      resize: vertical;
+      border-radius: 6px;
+      line-height: 1.58;
+    }
+    .token {
+      width: 100%;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 13px;
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--soft);
+    }
+    .panel-head h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 680;
+      letter-spacing: 0;
+    }
+    .panel-body { padding: 12px; }
+    .side {
+      display: grid;
+      gap: 16px;
+      align-content: start;
+    }
+    label {
+      display: grid;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    label span { color: var(--muted); }
+    .form-grid {
+      display: grid;
+      grid-template-columns: 1fr 120px;
+      gap: 10px;
+    }
+    .form-grid .full { grid-column: 1 / -1; }
+    .small-textarea { min-height: 150px; }
+    .list {
+      display: grid;
+      gap: 8px;
+      max-height: 320px;
+      overflow: auto;
+    }
+    .item {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 9px;
+      background: #fff;
+    }
+    .item strong {
+      display: block;
+      font-size: 13px;
+      margin-bottom: 4px;
+    }
+    .item p {
+      margin: 0;
+      white-space: pre-wrap;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .status {
+      min-height: 20px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .status.error { color: var(--danger); }
+    @media (max-width: 980px) {
+      .topbar { grid-template-columns: 1fr; }
+      main { grid-template-columns: 1fr; padding: 12px; }
+      textarea { min-height: 420px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <h1>summer</h1>
+      <input id="token" class="token" type="password" autocomplete="off" placeholder="SUMMER_TOKEN">
+      <div class="tools">
+        <button id="loadBtn">刷新</button>
+        <button id="saveBtn" class="primary">保存</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <div class="panel-head">
+        <div class="tabs" id="tabs"></div>
+        <div class="status" id="editorStatus"></div>
+      </div>
+      <div class="panel-body">
+        <textarea id="editor" spellcheck="false"></textarea>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>写入</h2>
+          <div class="status" id="writeStatus"></div>
+        </div>
+        <div class="panel-body">
+          <div class="form-grid">
+            <label>
+              <span>层</span>
+              <select id="rememberLayer">
+                <option value="xiazhi">夏至</option>
+                <option value="xiaoshu">小暑</option>
+                <option value="rain">rain</option>
+                <option value="sunny">sunny</option>
+              </select>
+            </label>
+            <label>
+              <span>权重</span>
+              <input id="weight" type="number" min="1" max="10" value="7">
+            </label>
+            <label class="full">
+              <span>标题</span>
+              <input id="title" type="text" placeholder="可空">
+            </label>
+            <label class="full">
+              <span>内容</span>
+              <textarea id="content" class="small-textarea"></textarea>
+            </label>
+            <label class="full">
+              <span>due</span>
+              <input id="due" type="text" placeholder="只给 rain 用，可空">
+            </label>
+            <button id="rememberBtn" class="primary full">写入</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>检索</h2>
+          <div class="status" id="searchStatus"></div>
+        </div>
+        <div class="panel-body">
+          <div class="row">
+            <input id="query" type="text" placeholder="关键词" style="flex:1; min-width: 180px;">
+            <button id="searchBtn">检索</button>
+          </div>
+          <div class="list" id="searchResults" style="margin-top:10px;"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>当前</h2>
+          <div class="status" id="stateStatus"></div>
+        </div>
+        <div class="panel-body">
+          <div class="list" id="stateList"></div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <script>
+    const inferredBase = location.pathname.startsWith('/summer/') ? '/summer' : '';
+    const apiBases = [...new Set([inferredBase, '/summer', ''])];
+    const layerNames = {
+      lixia: '立夏',
+      xiaoman: '小满',
+      mangzhong: '芒种'
+    };
+    let state = null;
+    let currentLayer = 'lixia';
+
+    const el = (id) => document.getElementById(id);
+    const tokenInput = el('token');
+    tokenInput.value = cleanToken(localStorage.getItem('summer_token') || '');
+    tokenInput.addEventListener('input', () => {
+      const cleaned = cleanToken(tokenInput.value);
+      if (tokenInput.value !== cleaned) tokenInput.value = cleaned;
+      localStorage.setItem('summer_token', cleaned);
+    });
+    tokenInput.addEventListener('change', () => {
+      tokenInput.value = cleanToken(tokenInput.value);
+      localStorage.setItem('summer_token', tokenInput.value);
+    });
+
+    function cleanToken(value) {
+      return String(value || '').replace(/\s+/g, '');
+    }
+
+    function headers() {
+      const token = cleanToken(tokenInput.value);
+      if (!token) throw new Error('缺少 SUMMER_TOKEN');
+      tokenInput.value = token;
+      localStorage.setItem('summer_token', token);
+      return {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      };
+    }
+
+    async function api(path, options = {}) {
+      let lastError = null;
+      for (const apiBase of apiBases) {
+        try {
+          const res = await fetch(apiBase + path, {
+            ...options,
+            cache: 'no-store',
+            headers: { ...headers(), ...(options.headers || {}) }
+          });
+          const text = await res.text();
+          let data = {};
+          try {
+            data = text ? JSON.parse(text) : {};
+          } catch {
+            const match = text.match(/"message"\s*:\s*"([^"]+)"/);
+            throw new Error(match ? match[1] : `${res.status} ${res.statusText}`);
+          }
+          if (!res.ok || data.ok === false) throw new Error(data.error || res.statusText);
+          return data;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      throw lastError || new Error('Failed to fetch');
+    }
+
+    function setStatus(id, text, error = false) {
+      const node = el(id);
+      node.textContent = text || '';
+      node.classList.toggle('error', error);
+    }
+
+    function renderTabs() {
+      const tabs = el('tabs');
+      tabs.innerHTML = '';
+      for (const key of Object.keys(layerNames)) {
+        const btn = document.createElement('button');
+        btn.textContent = layerNames[key];
+        btn.className = key === currentLayer ? 'active' : '';
+        btn.onclick = () => {
+          currentLayer = key;
+          renderTabs();
+          el('editor').value = state?.layers?.[currentLayer] || '';
+          setStatus('editorStatus', '');
+        };
+        tabs.appendChild(btn);
+      }
+    }
+
+    function renderState() {
+      const list = el('stateList');
+      list.innerHTML = '';
+      const blocks = [
+        ['夏至', state.xiazhi || []],
+        ['rain', state.rain || []],
+        ['小暑最近七天', state.xiaoshu_recent || []],
+        ['sunny', state.sunny?.days || []]
+      ];
+      for (const [name, items] of blocks) {
+        const item = document.createElement('div');
+        item.className = 'item';
+        const lines = items.slice(-6).map(row => {
+          const title = row.title || row.date || row.id || '';
+          const content = row.content || '';
+          return `${title}${content ? '：' + content : ''}`;
+        });
+        item.innerHTML = `<strong>${name}</strong><p>${escapeHtml(lines.join('\n') || '空')}</p>`;
+        list.appendChild(item);
+      }
+    }
+
+    async function loadState() {
+      try {
+        setStatus('stateStatus', '读取中');
+        state = await api('/api/state');
+        renderTabs();
+        el('editor').value = state.layers[currentLayer] || '';
+        renderState();
+        setStatus('stateStatus', '已刷新');
+      } catch (err) {
+        setStatus('stateStatus', err.message, true);
+      }
+    }
+
+    async function saveLayer() {
+      try {
+        setStatus('editorStatus', '保存中');
+        await api('/api/layer', {
+          method: 'POST',
+          body: JSON.stringify({ layer: currentLayer, content: el('editor').value })
+        });
+        setStatus('editorStatus', '已保存');
+        await loadState();
+      } catch (err) {
+        setStatus('editorStatus', err.message, true);
+      }
+    }
+
+    async function remember() {
+      try {
+        setStatus('writeStatus', '写入中');
+        const payload = {
+          layer: el('rememberLayer').value,
+          title: el('title').value.trim(),
+          content: el('content').value.trim(),
+          weight: Number(el('weight').value || 7),
+          due: el('due').value.trim(),
+          source: 'summer-admin'
+        };
+        if (!payload.content) throw new Error('内容为空');
+        await api('/api/remember', { method: 'POST', body: JSON.stringify(payload) });
+        el('content').value = '';
+        el('title').value = '';
+        el('due').value = '';
+        setStatus('writeStatus', '已写入');
+        await loadState();
+      } catch (err) {
+        setStatus('writeStatus', err.message, true);
+      }
+    }
+
+    async function search() {
+      try {
+        const q = el('query').value.trim();
+        if (!q) return;
+        setStatus('searchStatus', '检索中');
+        const data = await api('/api/search?q=' + encodeURIComponent(q));
+        const box = el('searchResults');
+        box.innerHTML = '';
+        for (const hit of data.hits || []) {
+          const item = document.createElement('div');
+          item.className = 'item';
+          item.innerHTML = `<strong>${escapeHtml(hit.source)} · ${hit.score}</strong><p>${escapeHtml(hit.text)}</p>`;
+          box.appendChild(item);
+        }
+        setStatus('searchStatus', `${(data.hits || []).length} 条`);
+      } catch (err) {
+        setStatus('searchStatus', err.message, true);
+      }
+    }
+
+    function escapeHtml(text) {
+      return String(text).replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[ch]));
+    }
+
+    el('loadBtn').onclick = loadState;
+    el('saveBtn').onclick = saveLayer;
+    el('rememberBtn').onclick = remember;
+    el('searchBtn').onclick = search;
+    el('query').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') search();
+    });
+    renderTabs();
+    if (tokenInput.value.trim()) loadState();
+  </script>
+</body>
+</html>
