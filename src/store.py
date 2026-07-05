@@ -95,6 +95,10 @@ def score_text(text: str, terms: list[str]) -> int:
     return sum(lower.count(term.lower()) for term in terms)
 
 
+def compact_text(text: str) -> str:
+    return re.sub(r"\s+", "", text.lower())
+
+
 def parse_date_mentions(query: str) -> list[str]:
     year = cst_today()[:4]
     dates: list[str] = []
@@ -527,6 +531,7 @@ class SummerStore:
     def search_structured(self, query: str, limit: int = 8) -> dict[str, Any]:
         terms = normalize_query(query)
         dates = parse_date_mentions(query)
+        compact_query = compact_text(query)
         if not terms and not dates:
             return {"query": query, "results": [], "count": 0}
 
@@ -538,6 +543,9 @@ class SummerStore:
             item_date = str(item.get("date") or "")
             text = "\n".join([item_date, title, content, " ".join(map(str, item.get("tags") or []))])
             score = score_text(text, terms) if terms else 0
+            compact_title = compact_text(title)
+            if compact_query and compact_title and (compact_query in compact_title or compact_title in compact_query):
+                score += 100
             if dates and item_date in dates:
                 score += 100
             if score <= 0:
