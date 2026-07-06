@@ -162,6 +162,7 @@ class SummerStore:
             "rain": read_json(self.data_dir / "rain.json", []),
             "xiaoshu_recent": self.xiaoshu_recent_days(days=7),
             "xiaoshu_tail": self.xiaoshu_items(limit=200),
+            "proposals": self.proposals(include_closed=False),
         }
 
     def xiazhi_items(self, limit: int = 5, min_weight: int = 6) -> list[dict[str, Any]]:
@@ -203,6 +204,83 @@ class SummerStore:
 
     def xiaoshu_items(self, limit: int = 5) -> list[dict[str, Any]]:
         return load_jsonl(self.data_dir / "xiaoshu.jsonl")[-limit:]
+
+    def proposals(self, include_closed: bool = False) -> list[dict[str, Any]]:
+        items = read_json(self.data_dir / "proposals.json", [])
+        if include_closed:
+            return items
+        return [item for item in items if item.get("status") == "pending"]
+
+    def propose_memory(
+        self,
+        content: str,
+        layer: str = "xiaoshu",
+        title: str = "",
+        source: str = "manual",
+        weight: int = 5,
+        tags: list[str] | None = None,
+        due: str = "",
+    ) -> dict[str, Any]:
+        if layer not in {"xiazhi", "xiaoshu", "rain"}:
+            raise ValueError(f"unknown proposal layer: {layer}")
+        content = content.strip()
+        if not content:
+            raise ValueError("proposal content cannot be empty")
+        now = cst_today()
+        item = {
+            "id": self._new_item_id("proposal", now, title, content),
+            "date": now,
+            "status": "pending",
+            "layer": layer,
+            "title": title.strip() or content[:30],
+            "content": content,
+            "source": source,
+            "weight": max(1, min(10, int(weight or 5))),
+            "due": due.strip(),
+            "tags": list(tags or []),
+        }
+        items = read_json(self.data_dir / "proposals.json", [])
+        items.append(item)
+        write_json(self.data_dir / "proposals.json", items)
+        return item
+
+    def commit_proposal(self, proposal_id: str, patch: dict[str, Any] | None = None) -> dict[str, Any]:
+        path = self.data_dir / "proposals.json"
+        proposals = read_json(path, [])
+        patch = patch or {}
+        for proposal in proposals:
+            if proposal.get("id") != proposal_id:
+                continue
+            if proposal.get("status") != "pending":
+                raise ValueError(f"proposal is not pending: {proposal_id}")
+            merged = {**proposal, **{k: v for k, v in patch.items() if k in {"layer", "title", "content", "weight", "tags", "due"}}}
+            item = self.remember(
+                content=str(merged.get("content") or ""),
+                layer=str(merged.get("layer") or "xiaoshu"),
+                title=str(merged.get("title") or ""),
+                source=f"proposal:{proposal_id}",
+                weight=int(merged.get("weight") or 5),
+                tags=list(merged.get("tags") or []),
+                due=str(merged.get("due") or ""),
+            )
+            proposal.update(merged)
+            proposal["status"] = "committed"
+            proposal["committed_date"] = cst_today()
+            proposal["committed_item_id"] = item.get("id")
+            write_json(path, proposals)
+            return {"proposal": proposal, "item": item}
+        raise KeyError(proposal_id)
+
+    def discard_proposal(self, proposal_id: str) -> dict[str, Any]:
+        path = self.data_dir / "proposals.json"
+        proposals = read_json(path, [])
+        for proposal in proposals:
+            if proposal.get("id") == proposal_id:
+                proposal["status"] = "discarded"
+                proposal["discarded_date"] = cst_today()
+                write_json(path, proposals)
+                return proposal
+        raise KeyError(proposal_id)
 
     def read_xiaoshu_by_date(self, query: str) -> dict[str, Any]:
         dates = parse_date_mentions(query)
@@ -583,6 +661,75 @@ class SummerStore:
         results.sort(key=lambda item: (int(item.get("score") or 0), str(item.get("date") or "")), reverse=True)
         limited = results[: max(1, min(50, int(limit or 8)))]
         return {"query": query, "dates": dates, "results": limited, "count": len(results)}
+
+    def clean_search_query(self, query: str) -> dict[str, Any]:
+        text = query.strip()
+        fragments: list[str] = []
+        for match in re.finditer(r"(?:小暑\s*)?碎片\s*(\d{1,3})(?:\s*(?:和|、|,|，|/|及|跟)\s*(\d{1,3}))?", text):
+            fragments.append(match.group(1))
+            if match.group(2):
+                fragments.append(match.group(2))
+        fragments = list(dict.fromkeys(fragments))
+        if fragments:
+            label = f"小暑碎片 {'、'.join(fragments)}"
+            expanded = " ".join(f"小暑碎片 {num}" for num in fragments)
+            return {"query": expanded, "label": label, "kind": "xiaoshu_fragment", "fragments": fragments}
+
+        dates = parse_date_mentions(text)
+        if dates:
+            return {"query": " ".join([*dates, "日记 xiaoshu"]), "label": "、".join(dates), "kind": "date", "dates": dates}
+
+        quoted = re.search(r"[“\"']([^“”\"']{2,40})[”\"']", text)
+        if quoted:
+            value = quoted.group(1)
+            return {"query": value, "label": value, "kind": "quoted"}
+
+        compact = re.sub(r"^(逗你了|好了|修好了|再试试|帮我|你|老公|宝宝|小k|看看|搜下|搜索|查一下|查下|翻翻|记不记得|还记得)[，,\s]*", "", text)
+        compact = re.sub(r"[？?！!。~～]+", " ", compact).strip()
+        label = compact[:28] + ("…" if len(compact) > 28 else "")
+        return {"query": compact or text, "label": label or text[:28], "kind": "text"}
+
+    def read_by_ref(self, ref: str, limit: int = 20) -> dict[str, Any]:
+        cleaned = self.clean_search_query(ref)
+        rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
+
+        if cleaned.get("kind") == "xiaoshu_fragment":
+            wanted = {f"小暑碎片 {num}" for num in cleaned.get("fragments", [])}
+            items = [row for row in rows if str(row.get("title") or "").strip() in wanted]
+            return {"ref": ref, "cleaned": cleaned, "layer": "xiaoshu", "items": items, "count": len(items)}
+
+        if cleaned.get("kind") == "date":
+            result = self.read_xiaoshu_by_date(ref)
+            result["ref"] = ref
+            result["cleaned"] = cleaned
+            result["layer"] = "xiaoshu"
+            return result
+
+        layer_aliases = {
+            "立夏": "lixia", "lixia": "lixia",
+            "小满": "xiaoman", "xiaoman": "xiaoman",
+            "芒种": "mangzhong", "mangzhong": "mangzhong",
+            "夏至": "xiazhi", "xiazhi": "xiazhi",
+            "小暑": "xiaoshu", "xiaoshu": "xiaoshu",
+            "rain": "rain", "sea": "sea",
+        }
+        for key, layer in layer_aliases.items():
+            if key in ref:
+                result = self.read_layer(layer, limit=limit, min_weight=1, include_closed=True)
+                result["ref"] = ref
+                result["cleaned"] = cleaned
+                return result
+
+        result = self.search_structured(str(cleaned.get("query") or ref), limit=limit)
+        result["ref"] = ref
+        result["cleaned"] = cleaned
+        return result
+
+    def search_clean(self, query: str, limit: int = 8) -> dict[str, Any]:
+        cleaned = self.clean_search_query(query)
+        result = self.search_structured(str(cleaned.get("query") or query), limit=limit)
+        result["cleaned"] = cleaned
+        return result
 
     @staticmethod
     def _snippet(text: str, terms: list[str]) -> str:

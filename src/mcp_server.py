@@ -118,6 +118,73 @@ TOOLS = [
         },
         "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
     },
+    {
+        "name": "propose_memory",
+        "description": "Create a pending memory proposal. Does not write into summer until committed.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "content": {"type": "string"},
+                "layer": {"type": "string", "default": "xiaoshu"},
+                "title": {"type": "string", "default": ""},
+                "source": {"type": "string", "default": "manual"},
+                "weight": {"type": "integer", "default": 5},
+                "tags": {"type": "array", "items": {"type": "string"}, "default": []},
+                "due": {"type": "string", "default": ""},
+            },
+            "required": ["content"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
+        "name": "list_proposals",
+        "description": "List pending memory proposals, or all proposals when include_closed is true.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"include_closed": {"type": "boolean", "default": False}},
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
+        "name": "commit_proposal",
+        "description": "Commit a pending proposal into summer. Optional patch can edit layer/title/content/weight/tags/due before commit.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"proposal_id": {"type": "string"}, "patch": {"type": "object", "default": {}}},
+            "required": ["proposal_id"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
+        "name": "discard_proposal",
+        "description": "Discard a pending memory proposal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"proposal_id": {"type": "string"}},
+            "required": ["proposal_id"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
+        "name": "read_by_ref",
+        "description": "Read memory by exact-ish reference, such as 小暑碎片6, 6.17日记, or 夏至.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"ref": {"type": "string"}, "limit": {"type": "integer", "default": 20}},
+            "required": ["ref"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
+        "name": "search_clean",
+        "description": "Clean a natural language memory query, then run structured summer search.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 8}},
+            "required": ["query"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
 ]
 
 
@@ -171,6 +238,31 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(parsed.query).get("q", [""])[0]
             hits = SummerStore().search(query, limit=20)
             self.send_json({"hits": [hit.__dict__ for hit in hits]})
+            return
+        if parsed.path == "/api/search_clean":
+            if not self.authorized():
+                self.send_auth_error()
+                return
+            params = urllib.parse.parse_qs(parsed.query)
+            query = params.get("q", [""])[0]
+            limit = int(params.get("limit", ["8"])[0] or 8)
+            self.send_json(SummerStore().search_clean(query, limit=limit))
+            return
+        if parsed.path == "/api/read_by_ref":
+            if not self.authorized():
+                self.send_auth_error()
+                return
+            params = urllib.parse.parse_qs(parsed.query)
+            ref = params.get("ref", [""])[0]
+            limit = int(params.get("limit", ["20"])[0] or 20)
+            self.send_json(SummerStore().read_by_ref(ref, limit=limit))
+            return
+        if parsed.path == "/api/proposals":
+            if not self.authorized():
+                self.send_auth_error()
+                return
+            include_closed = urllib.parse.parse_qs(parsed.query).get("include_closed", ["0"])[0] in {"1", "true", "yes"}
+            self.send_json({"proposals": SummerStore().proposals(include_closed=include_closed)})
             return
         self.send_error(406, "Use POST /mcp for MCP requests")
 
@@ -291,6 +383,32 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
         if name == "search_structured":
             result = store.search_structured(str(args["query"]), limit=int(args.get("limit") or 8))
             return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "propose_memory":
+            result = store.propose_memory(
+                content=str(args["content"]),
+                layer=str(args.get("layer") or "xiaoshu"),
+                title=str(args.get("title") or ""),
+                source=str(args.get("source") or "manual"),
+                weight=int(args.get("weight") or 5),
+                tags=list(args.get("tags") or []),
+                due=str(args.get("due") or ""),
+            )
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "list_proposals":
+            result = store.proposals(include_closed=bool(args.get("include_closed") or False))
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "commit_proposal":
+            result = store.commit_proposal(str(args["proposal_id"]), patch=dict(args.get("patch") or {}))
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "discard_proposal":
+            result = store.discard_proposal(str(args["proposal_id"]))
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "read_by_ref":
+            result = store.read_by_ref(str(args["ref"]), limit=int(args.get("limit") or 20))
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "search_clean":
+            result = store.search_clean(str(args["query"]), limit=int(args.get("limit") or 8))
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
         raise ValueError(f"unknown tool: {name}")
 
     def handle_api_post(self, path: str) -> None:
@@ -315,6 +433,27 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
                     due=str(data.get("due") or ""),
                 )
                 self.send_json({"ok": True, "item": item})
+                return
+            if path == "/api/proposal":
+                action = str(data.get("action") or "propose")
+                if action == "commit":
+                    result = store.commit_proposal(str(data["proposal_id"]), patch=dict(data.get("patch") or {}))
+                    self.send_json({"ok": True, "result": result})
+                    return
+                if action == "discard":
+                    result = store.discard_proposal(str(data["proposal_id"]))
+                    self.send_json({"ok": True, "result": result})
+                    return
+                item = store.propose_memory(
+                    content=str(data["content"]),
+                    layer=str(data.get("layer") or "xiaoshu"),
+                    title=str(data.get("title") or ""),
+                    source=str(data.get("source") or "api"),
+                    weight=int(data.get("weight") or 5),
+                    tags=list(data.get("tags") or []),
+                    due=str(data.get("due") or ""),
+                )
+                self.send_json({"ok": True, "proposal": item})
                 return
             if path == "/api/daily_review":
                 result = store.review_day(str(data["date"]), str(data["content"]))
