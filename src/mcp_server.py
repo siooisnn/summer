@@ -56,7 +56,7 @@ def verify_pkce(code_verifier: str, code_challenge: str, method: str) -> bool:
 TOOLS = [
     {
         "name": "wake",
-        "description": "醒来读取 summer。先返回立夏/小满/芒种，再返回夏至、渡口、rain、小暑最近七天；query 可用于同时检索小暑。",
+        "description": "Wake up by reading summer before answering when a chat starts, a window changes, or relationship continuity matters. Returns 立夏/小满/芒种, then 夏至、渡口、rain、小暑最近七天；query 可用于同时检索小暑。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -387,6 +387,7 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
             return jsonrpc_error(request_id, -32000, str(exc))
 
     def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        print(f"summer tool call: {name}", flush=True)
         store = SummerStore()
         if name == "wake":
             return tool_text(
