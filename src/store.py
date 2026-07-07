@@ -610,6 +610,8 @@ class SummerStore:
         terms = normalize_query(query)
         dates = parse_date_mentions(query)
         compact_query = compact_text(query)
+        chinese_query = re.sub(r"[^\u4e00-\u9fff]", "", query)
+        weak_match_threshold = min(5, max(2, len(chinese_query) // 4)) if len(chinese_query) >= 8 else 1
         if not terms and not dates:
             return {"query": query, "results": [], "count": 0}
 
@@ -622,11 +624,14 @@ class SummerStore:
             text = "\n".join([item_date, title, content, " ".join(map(str, item.get("tags") or []))])
             score = score_text(text, terms) if terms else 0
             compact_title = compact_text(title)
+            boosted = False
             if compact_query and compact_title and (compact_query in compact_title or compact_title in compact_query):
                 score += 100
+                boosted = True
             if dates and item_date in dates:
                 score += 100
-            if score <= 0:
+                boosted = True
+            if score <= 0 or (not boosted and score < weak_match_threshold):
                 return
             results.append({
                 "layer": layer,
@@ -641,7 +646,7 @@ class SummerStore:
         for layer, filename in LAYER_FILENAMES.items():
             content = self.layer_text(layer)
             score = score_text(content, terms)
-            if score > 0:
+            if score >= weak_match_threshold:
                 results.append({
                     "layer": layer,
                     "source": filename,
@@ -727,6 +732,8 @@ class SummerStore:
 
     def search_clean(self, query: str, limit: int = 8) -> dict[str, Any]:
         cleaned = self.clean_search_query(query)
+        if cleaned.get("kind") in {"xiaoshu_fragment", "date"}:
+            return self.read_by_ref(query, limit=limit)
         result = self.search_structured(str(cleaned.get("query") or query), limit=limit)
         result["cleaned"] = cleaned
         return result

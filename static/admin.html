@@ -434,16 +434,18 @@
         const q = el('query').value.trim();
         if (!q) return;
         setStatus('searchStatus', '检索中');
-        const data = await api('/api/search?q=' + encodeURIComponent(q));
+        const data = await api('/api/search_clean?q=' + encodeURIComponent(q) + '&limit=8');
         const box = el('searchResults');
         box.innerHTML = '';
-        for (const hit of data.hits || []) {
+        for (const hit of data.results || data.items || []) {
           const item = document.createElement('div');
           item.className = 'item';
-          item.innerHTML = `<strong>${escapeHtml(hit.source)} · ${hit.score}</strong><p>${escapeHtml(hit.text)}</p>`;
+          const title = [hit.layer || data.layer || 'summer', hit.date || '', hit.title || ''].filter(Boolean).join(' · ');
+          const score = typeof hit.score === 'number' ? ` · ${hit.score}` : '';
+          item.innerHTML = `<strong>${escapeHtml(title)}${score}</strong><p>${escapeHtml(hit.content || hit.text || '')}</p>`;
           box.appendChild(item);
         }
-        setStatus('searchStatus', `${(data.hits || []).length} 条`);
+        setStatus('searchStatus', `${(data.results || data.items || []).length} 条`);
       } catch (err) {
         setStatus('searchStatus', err.message, true);
       }
