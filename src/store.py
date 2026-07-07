@@ -159,6 +159,7 @@ class SummerStore:
             "xiazhi": read_json(self.data_dir / "xiazhi.json", []),
             "sunny": self.sunny(),
             "sunny_files": self.sunny_files(),
+            "ferry": self.ferry_items(limit=3),
             "rain": read_json(self.data_dir / "rain.json", []),
             "xiaoshu_recent": self.xiaoshu_recent_days(days=7),
             "xiaoshu_tail": self.xiaoshu_items(limit=200),
@@ -201,6 +202,48 @@ class SummerStore:
         if include_closed:
             return items
         return [item for item in items if item.get("status") != "closed"]
+
+    def ferry_items(self, include_expired: bool = False, limit: int = 3) -> list[dict[str, Any]]:
+        items = read_json(self.data_dir / "ferry.json", [])
+        now = datetime.now(timezone(timedelta(hours=8)))
+        active: list[dict[str, Any]] = []
+        for item in items:
+            expires_at = str(item.get("expires_at") or "")
+            expired = False
+            if expires_at:
+                try:
+                    expires_dt = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+                    if expires_dt.tzinfo is None:
+                        expires_dt = expires_dt.replace(tzinfo=timezone(timedelta(hours=8)))
+                    expired = expires_dt < now
+                except ValueError:
+                    expired = False
+            if include_expired or not expired:
+                active.append(item)
+        active.sort(key=lambda item: str(item.get("created_at") or item.get("date") or ""), reverse=True)
+        return active[: max(1, min(50, int(limit or 3)))]
+
+    def add_ferry(self, content: str, title: str = "", source: str = "manual", ttl_hours: int = 24) -> dict[str, Any]:
+        content = content.strip()
+        if not content:
+            raise ValueError("ferry content cannot be empty")
+        now_dt = datetime.now(timezone(timedelta(hours=8)))
+        ttl = max(1, min(168, int(ttl_hours or 24)))
+        item = {
+            "id": self._new_item_id("ferry", now_dt.date().isoformat(), title, content),
+            "date": now_dt.date().isoformat(),
+            "created_at": now_dt.isoformat(),
+            "expires_at": (now_dt + timedelta(hours=ttl)).isoformat(),
+            "title": title.strip() or content[:30],
+            "content": content,
+            "source": source,
+            "ttl_hours": ttl,
+        }
+        items = self.ferry_items(include_expired=True, limit=50)
+        items.append(item)
+        items.sort(key=lambda row: str(row.get("created_at") or row.get("date") or ""))
+        write_json(self.data_dir / "ferry.json", items[-10:])
+        return item
 
     def xiaoshu_items(self, limit: int = 5) -> list[dict[str, Any]]:
         return load_jsonl(self.data_dir / "xiaoshu.jsonl")[-limit:]
@@ -322,6 +365,9 @@ class SummerStore:
         if layer == "rain":
             items = self.rain_items(include_closed=include_closed)
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
+        if layer == "ferry":
+            items = self.ferry_items(include_expired=include_closed, limit=limit)
+            return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
         if layer in {"sea", "sunny", "sunny_file"}:
             items = self.sunny_files()
             return {"layer": "sea", "type": "items", "items": items[:limit], "count": len(items)}
@@ -386,6 +432,13 @@ class SummerStore:
         ]
         for item in self.xiazhi_items(xiazhi_limit):
             parts.append(f"- {item.get('date', '')}｜{item.get('title', '')}：{item.get('content', '')}")
+
+        ferry = self.ferry_items(limit=3)
+        if ferry:
+            parts += ["", "## ferry / 渡口：跨端临时交接"]
+            for item in ferry:
+                stamp = str(item.get("created_at") or item.get("date") or "")[:16].replace("T", " ")
+                parts.append(f"- {stamp}｜{item.get('title', '')}：{item.get('content', '')}")
 
         parts += ["", "## rain：未了结的事"]
         for item in self.rain_items():
@@ -463,6 +516,8 @@ class SummerStore:
             items.append(item)
             write_json(self.data_dir / "rain.json", items)
             return item
+        if layer == "ferry":
+            return self.add_ferry(content=content, title=title, source=source, ttl_hours=24)
         if layer == "sunny":
             data = self.sunny()
             days = data.setdefault("days", [])
@@ -508,6 +563,14 @@ class SummerStore:
                     item.update(clean)
                     write_json(path, items)
                     return item
+        if layer == "ferry":
+            path = self.data_dir / "ferry.json"
+            items = read_json(path, [])
+            for item in items:
+                if item.get("id") == item_id:
+                    item.update({k: v for k, v in patch.items() if k in {"title", "content", "expires_at"}})
+                    write_json(path, items)
+                    return item
         if layer == "xiaoshu":
             path = self.data_dir / "xiaoshu.jsonl"
             items = load_jsonl(path)
@@ -537,6 +600,14 @@ class SummerStore:
             return {"deleted": item_id}
         if layer == "rain":
             path = self.data_dir / "rain.json"
+            items = read_json(path, [])
+            kept, deleted = self._delete_first_by_id(items, item_id)
+            if not deleted:
+                raise KeyError(item_id)
+            write_json(path, kept)
+            return {"deleted": item_id}
+        if layer == "ferry":
+            path = self.data_dir / "ferry.json"
             items = read_json(path, [])
             kept, deleted = self._delete_first_by_id(items, item_id)
             if not deleted:
@@ -662,6 +733,8 @@ class SummerStore:
             add("xiaoshu", item, "xiaoshu.jsonl")
         for item in read_json(self.data_dir / "rain.json", []):
             add("rain", item, "rain.json")
+        for item in read_json(self.data_dir / "ferry.json", []):
+            add("ferry", item, "ferry.json")
 
         results.sort(key=lambda item: (int(item.get("score") or 0), str(item.get("date") or "")), reverse=True)
         limited = results[: max(1, min(50, int(limit or 8)))]
@@ -717,6 +790,7 @@ class SummerStore:
             "夏至": "xiazhi", "xiazhi": "xiazhi",
             "小暑": "xiaoshu", "xiaoshu": "xiaoshu",
             "rain": "rain", "sea": "sea",
+            "渡口": "ferry", "ferry": "ferry",
         }
         for key, layer in layer_aliases.items():
             if key in ref:

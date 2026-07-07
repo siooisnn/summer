@@ -19,7 +19,7 @@ STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 TOOLS = [
     {
         "name": "wake",
-        "description": "醒来读取 summer。先返回立夏/小满/芒种，再返回夏至、sunny、rain；query 可用于同时检索小暑。",
+        "description": "醒来读取 summer。先返回立夏/小满/芒种，再返回夏至、渡口、rain、小暑最近七天；query 可用于同时检索小暑。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -32,7 +32,7 @@ TOOLS = [
     },
     {
         "name": "remember",
-        "description": "写入一条 summer 记忆。layer 可选 xiazhi/xiaoshu/rain/sunny。",
+        "description": "写入一条 summer 记忆。layer 可选 xiazhi/xiaoshu/rain/ferry/sunny。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -93,7 +93,7 @@ TOOLS = [
     },
     {
         "name": "read_layer",
-        "description": "Read one summer layer. layer can be lixia/xiaoman/mangzhong/xiazhi/xiaoshu/rain/sea.",
+        "description": "Read one summer layer. layer can be lixia/xiaoman/mangzhong/xiazhi/xiaoshu/rain/ferry/sea.",
         "inputSchema": {
             "type": "object",
             "properties": {

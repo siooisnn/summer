@@ -219,7 +219,8 @@
                 <option value="xiazhi">夏至</option>
                 <option value="xiaoshu">小暑</option>
                 <option value="rain">rain</option>
-                <option value="sunny">sunny</option>
+                <option value="ferry">渡口</option>
+                <option value="sunny">sea</option>
               </select>
             </label>
             <label>
@@ -362,9 +363,10 @@
       list.innerHTML = '';
       const blocks = [
         ['夏至', state.xiazhi || []],
+        ['渡口', state.ferry || []],
         ['rain', state.rain || []],
         ['小暑最近七天', state.xiaoshu_recent || []],
-        ['sunny', state.sunny?.days || []]
+        ['sea', state.sunny?.days || []]
       ];
       for (const [name, items] of blocks) {
         const item = document.createElement('div');
