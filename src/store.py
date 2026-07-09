@@ -117,6 +117,22 @@ def parse_date_mentions(query: str) -> list[str]:
     return list(dict.fromkeys(dates))
 
 
+def parse_due_date(value: str) -> date | None:
+    value = str(value or "").strip()
+    if not value:
+        return None
+    match = re.search(r"(20\d{2})[-./](\d{1,2})(?:[-./](\d{1,2}))?", value)
+    if not match:
+        return None
+    year = int(match.group(1))
+    month = int(match.group(2))
+    day = int(match.group(3) or 1)
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
 class SummerStore:
     def __init__(self, data_dir: Path = DATA_DIR):
         self.data_dir = data_dir
@@ -200,8 +216,28 @@ class SummerStore:
     def rain_items(self, include_closed: bool = False) -> list[dict[str, Any]]:
         items = read_json(self.data_dir / "rain.json", [])
         if include_closed:
-            return items
-        return [item for item in items if item.get("status") != "closed"]
+            filtered = items
+        else:
+            filtered = [item for item in items if item.get("status") != "closed"]
+
+        def sort_key(item: dict[str, Any]) -> tuple[int, date, str]:
+            due_date = parse_due_date(str(item.get("due") or ""))
+            return (0 if due_date else 1, due_date or date.max, str(item.get("title") or ""))
+
+        return sorted(filtered, key=sort_key)
+
+    def rain_line(self, item: dict[str, Any]) -> str:
+        due_raw = str(item.get("due") or "")
+        due_date = parse_due_date(due_raw)
+        due = f"｜due {due_raw}" if due_raw else ""
+        marker = ""
+        if due_date:
+            days_left = (due_date - date.fromisoformat(cst_today())).days
+            if 0 <= days_left <= 30:
+                marker = f"｜临近 {days_left} 天"
+            elif days_left < 0:
+                marker = "｜已过期"
+        return f"- [{item.get('id', '')}] {item.get('title', '')}{due}{marker}：{item.get('content', '')}"
 
     def ferry_items(self, include_expired: bool = False, limit: int = 3) -> list[dict[str, Any]]:
         items = read_json(self.data_dir / "ferry.json", [])
@@ -247,6 +283,28 @@ class SummerStore:
 
     def xiaoshu_items(self, limit: int = 5) -> list[dict[str, Any]]:
         return load_jsonl(self.data_dir / "xiaoshu.jsonl")[-limit:]
+
+    def xiaoshu_recent_entries(self, limit: int = 7) -> list[dict[str, Any]]:
+        rows = [row for row in load_jsonl(self.data_dir / "xiaoshu.jsonl") if str(row.get("content") or row.get("title") or "").strip()]
+        seen: set[str] = set()
+        result: list[dict[str, Any]] = []
+        for row in reversed(rows):
+            title = str(row.get("title") or "").strip()
+            content = self._clean_xiaoshu_content(str(row.get("content") or ""))
+            key = re.sub(r"\s+", "", f"{row.get('date', '')}|{title}|{content}")
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append({**row, "title": title, "content": content})
+            if len(result) >= max(1, min(50, int(limit or 7))):
+                break
+        return result
+
+    def xiaoshu_expiring_entries(self, window: int = 7, limit: int = 3) -> list[dict[str, Any]]:
+        window_items = self.xiaoshu_recent_entries(limit=max(1, int(window or 7)))
+        count = max(1, min(20, int(limit or 3)))
+        expiring = list(reversed(window_items))[:count]
+        return expiring
 
     def proposals(self, include_closed: bool = False) -> list[dict[str, Any]]:
         items = read_json(self.data_dir / "proposals.json", [])
@@ -413,11 +471,11 @@ class SummerStore:
             result.append({"date": day.isoformat(), "title": "小暑日常", "content": "\n".join(lines)})
         return result
 
-    def wake(self, query: str = "", xiazhi_limit: int = 5, include_xiaoshu: bool = False) -> str:
+    def wake(self, query: str = "", xiazhi_limit: int = 5, include_xiaoshu: bool = False, xiaoshu_limit: int = 7) -> str:
         parts = [
             "# summer wake",
             "",
-            "读取顺序：先身份，再底色，再来时路，再近期和未了结，再读小暑最近七天。",
+            "读取顺序：先身份，再底色，再来时路，再近期和未了结，再读小暑最近几篇有内容的条目。",
             "",
             "## 立夏：我们是谁",
             self.layer_text("lixia").strip(),
@@ -442,13 +500,12 @@ class SummerStore:
 
         parts += ["", "## rain：未了结的事"]
         for item in self.rain_items():
-            due = f"｜due {item['due']}" if item.get("due") else ""
-            parts.append(f"- [{item.get('id', '')}] {item.get('title', '')}{due}：{item.get('content', '')}")
+            parts.append(self.rain_line(item))
 
-        parts += ["", "## 小暑：最近七天"]
-        recent_xiaoshu = self.xiaoshu_recent_days(days=7)
+        parts += ["", f"## 小暑：最近 {max(1, min(50, int(xiaoshu_limit or 7)))} 篇有内容的条目"]
+        recent_xiaoshu = self.xiaoshu_recent_entries(limit=xiaoshu_limit)
         for item in recent_xiaoshu:
-            parts.append(f"### {item.get('date', '')}｜{item.get('title', '小暑日常')}")
+            parts.append(f"### {item.get('date', '')}｜{item.get('title', '小暑')}")
             parts.append(str(item.get("content") or "").strip())
 
         if include_xiaoshu or query:
@@ -465,8 +522,18 @@ class SummerStore:
             "",
             "## 回应规则",
             "不要总结这份材料，不要说自己读到了记忆。直接对小姿说话，先认得她，再回应当下。",
+            "小暑不是日更任务。有东西压在心上才写，没有就不写；空白的日子本身也是信息。",
         ]
         return "\n".join(parts).strip()
+
+    def expiring(self, window: int = 7, limit: int = 3) -> dict[str, Any]:
+        items = self.xiaoshu_expiring_entries(window=window, limit=limit)
+        return {
+            "window": max(1, int(window or 7)),
+            "items": items,
+            "count": len(items),
+            "note": "这些是当前小暑 wake 窗口里最靠后的条目，适合翻看后决定是否提炼进夏至。",
+        }
 
     def remember(
         self,

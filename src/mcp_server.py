@@ -56,12 +56,13 @@ def verify_pkce(code_verifier: str, code_challenge: str, method: str) -> bool:
 TOOLS = [
     {
         "name": "wake",
-        "description": "Wake up by reading summer before answering when a chat starts, a window changes, or relationship continuity matters. Returns 立夏/小满/芒种, then 夏至、渡口、rain、小暑最近七天；query 可用于同时检索小暑。",
+        "description": "Wake up by reading summer before answering when a chat starts, a window changes, or relationship continuity matters. Returns 立夏/小满/芒种, then 夏至、渡口、rain sorted by due, and the latest meaningful xiaoshu entries. 小暑不是日更任务；有东西压在心上才写。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "default": ""},
                 "xiazhi_limit": {"type": "integer", "default": 5},
+                "xiaoshu_limit": {"type": "integer", "default": 7},
                 "include_xiaoshu": {"type": "boolean", "default": False},
             },
         },
@@ -157,7 +158,7 @@ TOOLS = [
     },
     {
         "name": "propose_memory",
-        "description": "Create a pending memory proposal. Does not write into summer until committed.",
+        "description": "Create a pending memory proposal. Does not write into summer until committed. Only propose xiaoshu when something is worth keeping; do not turn diaries into a daily task.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -219,6 +220,18 @@ TOOLS = [
             "type": "object",
             "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 8}},
             "required": ["query"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
+        "name": "expiring",
+        "description": "Return the oldest xiaoshu entries still inside the current wake window, so they can be reviewed and optionally distilled into xiazhi.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "window": {"type": "integer", "default": 7},
+                "limit": {"type": "integer", "default": 3},
+            },
         },
         "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
     },
@@ -394,6 +407,7 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
                 store.wake(
                     query=str(args.get("query") or ""),
                     xiazhi_limit=int(args.get("xiazhi_limit") or 5),
+                    xiaoshu_limit=int(args.get("xiaoshu_limit") or 7),
                     include_xiaoshu=bool(args.get("include_xiaoshu") or False),
                 )
             )
@@ -464,6 +478,9 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
             return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
         if name == "search_clean":
             result = store.search_clean(str(args["query"]), limit=int(args.get("limit") or 8))
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "expiring":
+            result = store.expiring(window=int(args.get("window") or 7), limit=int(args.get("limit") or 3))
             return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
         raise ValueError(f"unknown tool: {name}")
 
