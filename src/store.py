@@ -21,6 +21,9 @@ LAYER_FILENAMES = {
     "mangzhong": "mangzhong.md",
 }
 
+WEIGHTED_LAYERS = ("xiazhi", "xiaoshu", "rain")
+WATERLINE_WEIGHT = 6
+
 
 @dataclass
 class SearchHit:
@@ -146,6 +149,13 @@ class SummerStore:
         return f"{layer}-{day}-{self._slug(title, content)}-{uuid.uuid4().hex[:8]}"
 
     @staticmethod
+    def _item_weight(item: dict[str, Any]) -> int:
+        try:
+            return max(1, min(10, int(item.get("weight") or 5)))
+        except (TypeError, ValueError):
+            return 5
+
+    @staticmethod
     def _delete_first_by_id(items: list[dict[str, Any]], item_id: str) -> tuple[list[dict[str, Any]], bool]:
         kept: list[dict[str, Any]] = []
         deleted = False
@@ -175,7 +185,7 @@ class SummerStore:
             "xiazhi": read_json(self.data_dir / "xiazhi.json", []),
             "sunny": self.sunny(),
             "sunny_files": self.sunny_files(),
-            "ferry": self.ferry_items(limit=3),
+            "ferry": self.ferry_items(include_expired=True, limit=50),
             "rain": read_json(self.data_dir / "rain.json", []),
             "xiaoshu_recent": self.xiaoshu_recent_days(days=7),
             "xiaoshu_tail": self.xiaoshu_items(limit=200),
@@ -186,7 +196,7 @@ class SummerStore:
         items = [
             item
             for item in read_json(self.data_dir / "xiazhi.json", [])
-            if int(item.get("weight") or 5) >= min_weight
+            if self._item_weight(item) >= min_weight
         ]
         now = datetime.now(timezone.utc)
 
@@ -226,6 +236,73 @@ class SummerStore:
 
         return sorted(filtered, key=sort_key)
 
+    def list_below_waterline(self) -> dict[str, Any]:
+        sources = {
+            "xiazhi": read_json(self.data_dir / "xiazhi.json", []),
+            "xiaoshu": load_jsonl(self.data_dir / "xiaoshu.jsonl"),
+            "rain": read_json(self.data_dir / "rain.json", []),
+        }
+        items: list[dict[str, Any]] = []
+        by_layer: dict[str, int] = {}
+        for layer in WEIGHTED_LAYERS:
+            below = []
+            for item in sources[layer]:
+                weight = self._item_weight(item)
+                if weight < WATERLINE_WEIGHT:
+                    below.append({**item, "layer": layer, "weight": weight})
+            by_layer[layer] = len(below)
+            items.extend(below)
+        return {
+            "waterline": WATERLINE_WEIGHT,
+            "count": len(items),
+            "by_layer": by_layer,
+            "items": items,
+            "note": "weight < 6 的条目不会被视为稳定核心；review 后可用 update_item 提权。",
+        }
+
+    def layer_stats(self) -> dict[str, Any]:
+        xiazhi = read_json(self.data_dir / "xiazhi.json", [])
+        xiaoshu = load_jsonl(self.data_dir / "xiaoshu.jsonl")
+        rain = read_json(self.data_dir / "rain.json", [])
+        ferry = read_json(self.data_dir / "ferry.json", [])
+        sea = self.sunny_files()
+        weighted = {"xiazhi": xiazhi, "xiaoshu": xiaoshu, "rain": rain}
+        below = {
+            layer: sum(1 for item in items if self._item_weight(item) < WATERLINE_WEIGHT)
+            for layer, items in weighted.items()
+        }
+        return {
+            "lixia": {"count": int(bool(self.layer_text("lixia").strip()))},
+            "xiaoman": {"count": int(bool(self.layer_text("xiaoman").strip()))},
+            "mangzhong": {"count": int(bool(self.layer_text("mangzhong").strip()))},
+            "xiazhi": {"count": len(xiazhi), "below_waterline": below["xiazhi"]},
+            "xiaoshu": {"count": len(xiaoshu), "below_waterline": below["xiaoshu"]},
+            "rain": {"count": len(rain), "below_waterline": below["rain"]},
+            "ferry": {"count": len(ferry)},
+            "sea": {"count": len(sea)},
+        }
+
+    def waterline_summary(self) -> str:
+        stats = self.layer_stats()
+        low_core = [
+            item
+            for item in read_json(self.data_dir / "xiazhi.json", [])
+            if self._item_weight(item) < WATERLINE_WEIGHT
+        ]
+        core_names = "、".join(
+            str(item.get("title") or item.get("id") or "未命名").replace("\n", " ")[:30]
+            for item in low_core
+        ) or "无"
+        return (
+            "水位统计｜"
+            f"立夏 {stats['lixia']['count']}｜小满 {stats['xiaoman']['count']}｜芒种 {stats['mangzhong']['count']}｜"
+            f"夏至 {stats['xiazhi']['count']}（<6: {stats['xiazhi']['below_waterline']}）｜"
+            f"小暑 {stats['xiaoshu']['count']}（<6: {stats['xiaoshu']['below_waterline']}）｜"
+            f"rain {stats['rain']['count']}（<6: {stats['rain']['below_waterline']}）｜"
+            f"ferry {stats['ferry']['count']}｜sea {stats['sea']['count']}｜"
+            f"换窗死线下的核心记忆：{core_names}"
+        )
+
     def rain_line(self, item: dict[str, Any]) -> str:
         due_raw = str(item.get("due") or "")
         due_date = parse_due_date(due_raw)
@@ -242,7 +319,7 @@ class SummerStore:
     def ferry_items(self, include_expired: bool = False, limit: int = 3) -> list[dict[str, Any]]:
         items = read_json(self.data_dir / "ferry.json", [])
         now = datetime.now(timezone(timedelta(hours=8)))
-        active: list[dict[str, Any]] = []
+        selected: list[tuple[bool, dict[str, Any]]] = []
         for item in items:
             expires_at = str(item.get("expires_at") or "")
             expired = False
@@ -255,9 +332,16 @@ class SummerStore:
                 except ValueError:
                     expired = False
             if include_expired or not expired:
-                active.append(item)
-        active.sort(key=lambda item: str(item.get("created_at") or item.get("date") or ""), reverse=True)
-        return active[: max(1, min(50, int(limit or 3)))]
+                selected.append((expired, item))
+        selected.sort(
+            key=lambda entry: str(entry[1].get("created_at") or entry[1].get("date") or ""),
+            reverse=True,
+        )
+        # Active handoffs stay at the top. Expired handoffs remain available as
+        # history, but sink below the active 24-hour window.
+        selected.sort(key=lambda entry: entry[0])
+        items = [item for _, item in selected]
+        return items[: max(1, min(50, int(limit or 3)))]
 
     def add_ferry(self, content: str, title: str = "", source: str = "manual", ttl_hours: int = 24) -> dict[str, Any]:
         content = content.strip()
@@ -275,10 +359,12 @@ class SummerStore:
             "source": source,
             "ttl_hours": ttl,
         }
-        items = self.ferry_items(include_expired=True, limit=50)
+        # Ferry expiry controls wake visibility only. It must never prune the
+        # stored handoff history when a new item is written.
+        items = read_json(self.data_dir / "ferry.json", [])
         items.append(item)
         items.sort(key=lambda row: str(row.get("created_at") or row.get("date") or ""))
-        write_json(self.data_dir / "ferry.json", items[-10:])
+        write_json(self.data_dir / "ferry.json", items)
         return item
 
     def xiaoshu_items(self, limit: int = 5) -> list[dict[str, Any]]:
@@ -476,6 +562,7 @@ class SummerStore:
             "# summer wake",
             "",
             "读取顺序：先身份，再底色，再来时路，再近期和未了结，再读小暑最近几篇有内容的条目。",
+            self.waterline_summary(),
             "",
             "## 立夏：我们是谁",
             self.layer_text("lixia").strip(),
@@ -566,7 +653,15 @@ class SummerStore:
             write_json(self.data_dir / "xiazhi.json", items)
             return item
         if layer == "xiaoshu":
-            item = {"id": item_id, "date": now, "title": title or content[:30], "content": content, "source": source, "tags": tags}
+            item = {
+                "id": item_id,
+                "date": now,
+                "title": title or content[:30],
+                "content": content,
+                "source": source,
+                "weight": max(1, min(10, int(weight))),
+                "tags": tags,
+            }
             append_jsonl(self.data_dir / "xiaoshu.jsonl", item)
             return item
         if layer == "rain":
@@ -578,6 +673,7 @@ class SummerStore:
                 "due": due,
                 "content": content,
                 "source": source,
+                "weight": max(1, min(10, int(weight))),
                 "tags": tags,
             }
             items.append(item)
@@ -618,8 +714,7 @@ class SummerStore:
             for item in items:
                 if item.get("id") == item_id:
                     item.update(clean)
-                    if "weight" in item:
-                        item["weight"] = max(1, min(10, int(item["weight"] or 5)))
+                    item["weight"] = self._item_weight(item)
                     write_json(path, items)
                     return item
         if layer == "rain":
@@ -628,6 +723,7 @@ class SummerStore:
             for item in items:
                 if item.get("id") == item_id:
                     item.update(clean)
+                    item["weight"] = self._item_weight(item)
                     write_json(path, items)
                     return item
         if layer == "ferry":
@@ -644,6 +740,7 @@ class SummerStore:
             for item in items:
                 if item.get("id") == item_id:
                     item.update(clean)
+                    item["weight"] = self._item_weight(item)
                     write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in items) + "\n")
                     return item
         if layer == "sunny_file":
@@ -712,6 +809,7 @@ class SummerStore:
                 "date": day,
                 "content": content,
                 "source": "daily_review",
+                "weight": 5,
                 "tags": ["daily_review"],
             },
         )

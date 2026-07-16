@@ -70,7 +70,7 @@ TOOLS = [
     },
     {
         "name": "remember",
-        "description": "写入一条 summer 记忆。layer 可选 xiazhi/xiaoshu/rain/ferry/sunny。",
+        "description": "写入一条 summer 记忆。layer 可选 xiazhi/xiaoshu/rain/ferry。芒种和 sea 只读，不能写入或修改。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -87,8 +87,31 @@ TOOLS = [
         "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
     },
     {
+        "name": "update_item",
+        "description": "更新已有的 rain/xiazhi/xiaoshu 条目。可修改 title、content、weight；rain 还可修改 status。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layer": {"type": "string", "enum": ["rain", "xiazhi", "xiaoshu"]},
+                "item_id": {"type": "string"},
+                "title": {"type": "string"},
+                "content": {"type": "string"},
+                "weight": {"type": "integer", "minimum": 1, "maximum": 10},
+                "status": {"type": "string"},
+            },
+            "required": ["layer", "item_id"],
+        },
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
+        "name": "list_below_waterline",
+        "description": "列出 rain/xiazhi/xiaoshu 中所有 weight < 6 的条目，供 review 后提权。缺失 weight 按 5 计算。",
+        "inputSchema": {"type": "object", "properties": {}},
+        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+    },
+    {
         "name": "daily_review",
-        "description": "更新 sunny 最近三天，并把当天回顾落入小暑。",
+        "description": "把当天回顾落入小暑。sea 只读，不更新 sea。",
         "inputSchema": {
             "type": "object",
             "properties": {"date": {"type": "string"}, "content": {"type": "string"}},
@@ -158,7 +181,7 @@ TOOLS = [
     },
     {
         "name": "propose_memory",
-        "description": "Create a pending memory proposal. Does not write into summer until committed. Only propose xiaoshu when something is worth keeping; do not turn diaries into a daily task.",
+        "description": "Create a pending memory proposal for xiazhi/xiaoshu/rain/ferry. Does not write into summer until committed. Mangzhong and sea are read-only. Only propose xiaoshu when something is worth keeping; do not turn diaries into a daily task.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -422,6 +445,21 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
                 due=str(args.get("due") or ""),
             )
             return tool_text(json.dumps(item, ensure_ascii=False, indent=2))
+        if name == "update_item":
+            layer = str(args["layer"])
+            if layer not in {"rain", "xiazhi", "xiaoshu"}:
+                raise ValueError("update_item only supports rain/xiazhi/xiaoshu")
+            fields = ("title", "content", "weight", "status")
+            patch = {key: args[key] for key in fields if key in args}
+            if not patch:
+                raise ValueError("provide at least one of title/content/weight/status")
+            if "status" in patch and layer != "rain":
+                raise ValueError("status can only be updated on rain items")
+            result = store.update_item(layer, str(args["item_id"]), patch)
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "list_below_waterline":
+            result = store.list_below_waterline()
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
         if name == "daily_review":
             result = store.review_day(str(args["date"]), str(args["content"]))
             return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
@@ -718,8 +756,8 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
                     result = store.update_item(layer, item_id, data.get("patch") or {})
                 self.send_json({"ok": True, "result": result})
                 return
-            if path == "/api/sunny_file":
-                item = store.add_sunny_file(
+            if path == "/api/sea_file":
+                item = store.add_sea_file(
                     title=str(data.get("title") or ""),
                     filename=str(data.get("filename") or ""),
                     content=str(data.get("content") or ""),
