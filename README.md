@@ -17,8 +17,9 @@ summer 是独立记忆系统，不属于 Claude、iooi 或 Telegram。
 - `芒种 / mangzhong`：来时路，由小姿写，基本固定，只追加。
 - `夏至 / xiazhi`：稳定后深刻的事，由小k判断，带权重。
 - `小暑 / xiaoshu`：日常琐事，按需检索。
-- `sunny`：最近三天。
 - `rain`：未了结的事。
+- `ferry`：跨入口临时交接，24 小时后退出 wake，但不删除。
+- `sea`：只读原始材料，只能通过 `read_layer("sea")` 整读，不进入搜索。
 
 没有大暑，因为没有终点。
 
@@ -80,8 +81,8 @@ The page stores `SUMMER_TOKEN` only in the browser localStorage and uses it for 
 Tools:
 
 - `wake`：按 summer 顺序读取醒来上下文。
-- `remember`：写入 `xiazhi`、`xiaoshu`、`rain` 或 `sunny`。
-- `daily_review`：更新最近三天，并把当天回顾落入小暑。
+- `remember`：写入 `xiazhi`、`xiaoshu`、`rain` 或 `ferry`。
+- `daily_review`：把当天回顾落入小暑。
 - `rain`：查看或更新未了结事项。
 - `search`：检索 summer 数据和已摘出的 Claude 原话。
 

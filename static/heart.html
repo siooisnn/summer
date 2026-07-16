@@ -19,7 +19,6 @@
       --warm-glow: #d4a574;
       --heart: #c47a6a;
       --heart-soft: #a06050;
-      --sunny: #c4a056;
       --rain-color: #7a9eb8;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -280,25 +279,6 @@
       border-bottom: 1px solid var(--border);
     }
 
-    .sunny-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-left: 3px solid var(--sunny);
-      border-radius: 0 8px 8px 0;
-      padding: 14px 16px;
-      margin-bottom: 10px;
-    }
-    .sunny-card .sunny-date {
-      font-size: 12px;
-      color: var(--sunny);
-      margin-bottom: 4px;
-    }
-    .sunny-card .sunny-body {
-      font-size: 14px;
-      color: var(--text-muted);
-      line-height: 1.7;
-    }
-
     .rain-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -467,10 +447,6 @@
       <!-- Heart -->
       <div class="view" id="view-heart">
         <div class="heart-block">
-          <div class="block-label">sunny &#183; 最近三天</div>
-          <div id="content-sunny"></div>
-        </div>
-        <div class="heart-block">
           <div class="block-label">rain &#183; 悬着的事</div>
           <div id="content-rain"></div>
         </div>
@@ -601,17 +577,6 @@
           </div>
         `).join('')
         : '<div class="empty">还没有小暑记录</div>';
-
-      // Sunny
-      const sunny = (state.sunny?.days || []).slice().reverse();
-      $('content-sunny').innerHTML = sunny.length
-        ? sunny.map(d => `
-          <div class="sunny-card">
-            <div class="sunny-date">${esc(d.date || '')}</div>
-            <div class="sunny-body">${esc(d.content || '')}</div>
-          </div>
-        `).join('')
-        : '<div class="empty">最近没有阳光</div>';
 
       // Rain
       const rain = state.rain || [];

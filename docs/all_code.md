@@ -31,7 +31,7 @@ def main() -> None:
 
     remember = sub.add_parser("remember")
     remember.add_argument("content")
-    remember.add_argument("--layer", default="xiazhi", choices=["xiazhi", "xiaoshu", "rain", "sunny"])
+    remember.add_argument("--layer", default="xiazhi", choices=["xiazhi", "xiaoshu", "rain", "ferry"])
     remember.add_argument("--title", default="")
     remember.add_argument("--source", default="manual")
     remember.add_argument("--weight", type=int, default=5)
@@ -1111,8 +1111,7 @@ class SummerStore:
         return {
             "layers": {name: self.layer_text(name) for name in LAYER_FILENAMES},
             "xiazhi": read_json(self.data_dir / "xiazhi.json", []),
-            "sunny": self.sunny(),
-            "sunny_files": self.sunny_files(),
+            "sea_files": self.sea_files(),
             "ferry": self.ferry_items(include_expired=True, limit=50),
             "rain": read_json(self.data_dir / "rain.json", []),
             "xiaoshu_recent": self.xiaoshu_recent_days(days=7),
@@ -1145,11 +1144,8 @@ class SummerStore:
 
         return sorted(items, key=item_score, reverse=True)[:limit]
 
-    def sunny(self) -> dict[str, Any]:
-        return read_json(self.data_dir / "sunny.json", {"days": []})
-
-    def sunny_files(self) -> list[dict[str, Any]]:
-        return read_json(self.data_dir / "sunny_files.json", [])
+    def sea_files(self) -> list[dict[str, Any]]:
+        return read_json(self.data_dir / "sea_files.json", [])
 
     def rain_items(self, include_closed: bool = False) -> list[dict[str, Any]]:
         items = read_json(self.data_dir / "rain.json", [])
@@ -1193,7 +1189,7 @@ class SummerStore:
         xiaoshu = load_jsonl(self.data_dir / "xiaoshu.jsonl")
         rain = read_json(self.data_dir / "rain.json", [])
         ferry = read_json(self.data_dir / "ferry.json", [])
-        sea = self.sunny_files()
+        sea = self.sea_files()
         weighted = {"xiazhi": xiazhi, "xiaoshu": xiaoshu, "rain": rain}
         below = {
             layer: sum(1 for item in items if self._item_weight(item) < WATERLINE_WEIGHT)
@@ -1440,9 +1436,9 @@ class SummerStore:
         if layer == "ferry":
             items = self.ferry_items(include_expired=include_closed, limit=limit)
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
-        if layer in {"sea", "sunny", "sunny_file"}:
-            items = self.sunny_files()
-            return {"layer": "sea", "type": "items", "items": items[:limit], "count": len(items)}
+        if layer == "sea":
+            items = self.sea_files()
+            return {"layer": "sea", "type": "items", "items": items, "count": len(items)}
         raise ValueError(f"unknown layer: {layer}")
 
     def xiaoshu_recent_days(self, days: int = 7) -> list[dict[str, Any]]:
@@ -1609,28 +1605,21 @@ class SummerStore:
             return item
         if layer == "ferry":
             return self.add_ferry(content=content, title=title, source=source, ttl_hours=24)
-        if layer == "sunny":
-            data = self.sunny()
-            days = data.setdefault("days", [])
-            days.append({"date": now, "content": content, "source": source})
-            data["days"] = days[-3:]
-            write_json(self.data_dir / "sunny.json", data)
-            return data["days"][-1]
         raise ValueError(f"unknown layer: {layer}")
 
-    def add_sunny_file(self, title: str, content: str, filename: str = "") -> dict[str, Any]:
+    def add_sea_file(self, title: str, content: str, filename: str = "") -> dict[str, Any]:
         now = cst_today()
         item = {
-            "id": self._new_item_id("sunny-file", now, filename or title, content),
+            "id": self._new_item_id("sea-file", now, filename or title, content),
             "date": now,
             "title": title or filename or content[:30],
             "filename": filename,
             "content": content,
             "source": "upload",
         }
-        items = self.sunny_files()
+        items = self.sea_files()
         items.append(item)
-        write_json(self.data_dir / "sunny_files.json", items)
+        write_json(self.data_dir / "sea_files.json", items)
         return item
 
     def update_item(self, layer: str, item_id: str, patch: dict[str, Any]) -> dict[str, Any]:
@@ -1671,9 +1660,9 @@ class SummerStore:
                     item["weight"] = self._item_weight(item)
                     write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in items) + "\n")
                     return item
-        if layer == "sunny_file":
-            path = self.data_dir / "sunny_files.json"
-            items = self.sunny_files()
+        if layer == "sea_file":
+            path = self.data_dir / "sea_files.json"
+            items = self.sea_files()
             for item in items:
                 if item.get("id") == item_id:
                     item.update({k: v for k, v in patch.items() if k in {"title", "content", "filename"}})
@@ -1714,9 +1703,9 @@ class SummerStore:
                 raise KeyError(item_id)
             write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in kept) + ("\n" if kept else ""))
             return {"deleted": item_id}
-        if layer == "sunny_file":
-            path = self.data_dir / "sunny_files.json"
-            items = self.sunny_files()
+        if layer == "sea_file":
+            path = self.data_dir / "sea_files.json"
+            items = self.sea_files()
             kept, deleted = self._delete_first_by_id(items, item_id)
             if not deleted:
                 raise KeyError(item_id)
@@ -1725,23 +1714,16 @@ class SummerStore:
         raise KeyError(item_id)
 
     def review_day(self, day: str, content: str) -> dict[str, Any]:
-        data = self.sunny()
-        days = [d for d in data.get("days", []) if d.get("date") != day]
-        days.append({"date": day, "content": content})
-        data["days"] = sorted(days, key=lambda x: x.get("date", ""))[-3:]
-        write_json(self.data_dir / "sunny.json", data)
-        append_jsonl(
-            self.data_dir / "xiaoshu.jsonl",
-            {
-                "id": self._new_item_id("xiaoshu", day, "review", content),
-                "date": day,
-                "content": content,
-                "source": "daily_review",
-                "weight": 5,
-                "tags": ["daily_review"],
-            },
-        )
-        return data
+        item = {
+            "id": self._new_item_id("xiaoshu", day, "review", content),
+            "date": day,
+            "content": content,
+            "source": "daily_review",
+            "weight": 5,
+            "tags": ["daily_review"],
+        }
+        append_jsonl(self.data_dir / "xiaoshu.jsonl", item)
+        return item
 
     def update_rain(self, item_id: str, status: str) -> dict[str, Any]:
         items = read_json(self.data_dir / "rain.json", [])
@@ -1760,7 +1742,7 @@ class SummerStore:
         paths = [
             path
             for path in list(self.data_dir.glob("*.md")) + list(self.data_dir.glob("*.json")) + list(self.data_dir.glob("*.jsonl"))
-            if path.name not in {"claude_quotes.md", "xiaoshu_originals.md", "sunny_files.json"}
+            if path.name not in {"claude_quotes.md", "xiaoshu_originals.md", "sea_files.json"}
         ]
         for path in paths:
             text = read_text(path)
@@ -1882,7 +1864,7 @@ class SummerStore:
             "芒种": "mangzhong", "mangzhong": "mangzhong",
             "夏至": "xiazhi", "xiazhi": "xiazhi",
             "小暑": "xiaoshu", "xiaoshu": "xiaoshu",
-            "rain": "rain", "sea": "sea",
+            "rain": "rain",
             "渡口": "ferry", "ferry": "ferry",
         }
         for key, layer in layer_aliases.items():
