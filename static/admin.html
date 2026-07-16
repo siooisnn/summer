@@ -220,7 +220,6 @@
                 <option value="xiaoshu">小暑</option>
                 <option value="rain">rain</option>
                 <option value="ferry">渡口</option>
-                <option value="sunny">sea</option>
               </select>
             </label>
             <label>
@@ -366,7 +365,7 @@
         ['渡口', state.ferry || []],
         ['rain', state.rain || []],
         ['小暑最近七天', state.xiaoshu_recent || []],
-        ['sea', state.sunny?.days || []]
+        ['sea', state.sea_files || []]
       ];
       for (const [name, items] of blocks) {
         const item = document.createElement('div');

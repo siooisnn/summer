@@ -93,7 +93,7 @@ class WaterlineAndUpdateTests(unittest.TestCase):
         self.write_jsonl("xiaoshu.jsonl", [{"id": "xs-low", "title": "小暑", "content": "entry"}])
         self.write_json("rain.json", [{"id": "rain-low", "title": "rain", "content": "todo", "status": "open"}])
         self.write_json("ferry.json", [{"id": "ferry-1", "title": "handoff", "content": "old", "expires_at": "2000-01-01T00:00:00+08:00"}])
-        self.write_json("sunny_files.json", [{"id": "sea-1", "title": "sea", "content": "readonly"}])
+        self.write_json("sea_files.json", [{"id": "sea-1", "title": "sea", "content": "readonly"}])
 
         wake = self.store.wake()
 

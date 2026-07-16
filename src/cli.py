@@ -18,7 +18,7 @@ def main() -> None:
 
     remember = sub.add_parser("remember")
     remember.add_argument("content")
-    remember.add_argument("--layer", default="xiazhi", choices=["xiazhi", "xiaoshu", "rain", "sunny"])
+    remember.add_argument("--layer", default="xiazhi", choices=["xiazhi", "xiaoshu", "rain", "ferry"])
     remember.add_argument("--title", default="")
     remember.add_argument("--source", default="manual")
     remember.add_argument("--weight", type=int, default=5)
