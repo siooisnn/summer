@@ -214,17 +214,29 @@
         <div class="panel-body">
           <div class="form-grid">
             <label>
+              <span>操作</span>
+              <select id="editAction">
+                <option value="add">新增</option>
+                <option value="update">修改</option>
+                <option value="delete">删除</option>
+              </select>
+            </label>
+            <label>
               <span>层</span>
-              <select id="rememberLayer">
+              <select id="editLayer">
                 <option value="xiazhi">夏至</option>
                 <option value="xiaoshu">小暑</option>
                 <option value="rain">rain</option>
                 <option value="ferry">渡口</option>
               </select>
             </label>
+            <label class="full">
+              <span>条目 ID（修改/删除必填）</span>
+              <input id="itemId" type="text" placeholder="从当前条目复制 id">
+            </label>
             <label>
               <span>权重</span>
-              <input id="weight" type="number" min="1" max="10" value="7">
+              <input id="weight" type="number" min="1" max="10" placeholder="可空，新增默认 5">
             </label>
             <label class="full">
               <span>标题</span>
@@ -238,7 +250,15 @@
               <span>due</span>
               <input id="due" type="text" placeholder="只给 rain 用，可空">
             </label>
-            <button id="rememberBtn" class="primary full">写入</button>
+            <label>
+              <span>status</span>
+              <input id="status" type="text" placeholder="只给 rain 用">
+            </label>
+            <label>
+              <span>ferry TTL（小时）</span>
+              <input id="ttlHours" type="number" min="1" max="168" placeholder="可空，新增默认 24">
+            </label>
+            <button id="editBtn" class="primary full">执行</button>
           </div>
         </div>
       </section>
@@ -373,7 +393,8 @@
         const lines = items.slice(-6).map(row => {
           const title = row.title || row.date || row.id || '';
           const content = row.content || '';
-          return `${title}${content ? '：' + content : ''}`;
+          const id = row.id ? ` [${row.id}]` : '';
+          return `${title}${id}${content ? '：' + content : ''}`;
         });
         item.innerHTML = `<strong>${name}</strong><p>${escapeHtml(lines.join('\n') || '空')}</p>`;
         list.appendChild(item);
@@ -396,9 +417,9 @@
     async function saveLayer() {
       try {
         setStatus('editorStatus', '保存中');
-        await api('/api/layer', {
+        await api('/api/edit', {
           method: 'POST',
-          body: JSON.stringify({ layer: currentLayer, content: el('editor').value })
+          body: JSON.stringify({ action: 'update', layer: currentLayer, content: el('editor').value })
         });
         setStatus('editorStatus', '已保存');
         await loadState();
@@ -407,23 +428,35 @@
       }
     }
 
-    async function remember() {
+    async function editItem() {
       try {
-        setStatus('writeStatus', '写入中');
+        setStatus('writeStatus', '执行中');
+        const action = el('editAction').value;
         const payload = {
-          layer: el('rememberLayer').value,
+          action,
+          layer: el('editLayer').value,
+          item_id: el('itemId').value.trim(),
           title: el('title').value.trim(),
           content: el('content').value.trim(),
-          weight: Number(el('weight').value || 7),
           due: el('due').value.trim(),
+          status: el('status').value.trim(),
           source: 'summer-admin'
         };
-        if (!payload.content) throw new Error('内容为空');
-        await api('/api/remember', { method: 'POST', body: JSON.stringify(payload) });
+        if (el('weight').value) payload.weight = Number(el('weight').value);
+        if (el('ttlHours').value) payload.ttl_hours = Number(el('ttlHours').value);
+        if (action === 'add' && !payload.content) throw new Error('新增内容为空');
+        if (action !== 'add' && !payload.item_id) throw new Error('修改或删除需要条目 ID');
+        if (!payload.title) delete payload.title;
+        if (!payload.content) delete payload.content;
+        if (!payload.due) delete payload.due;
+        if (!payload.status) delete payload.status;
+        await api('/api/edit', { method: 'POST', body: JSON.stringify(payload) });
         el('content').value = '';
         el('title').value = '';
         el('due').value = '';
-        setStatus('writeStatus', '已写入');
+        el('status').value = '';
+        if (action === 'delete') el('itemId').value = '';
+        setStatus('writeStatus', '已完成');
         await loadState();
       } catch (err) {
         setStatus('writeStatus', err.message, true);
@@ -435,7 +468,7 @@
         const q = el('query').value.trim();
         if (!q) return;
         setStatus('searchStatus', '检索中');
-        const data = await api('/api/search_clean?q=' + encodeURIComponent(q) + '&limit=8');
+        const data = await api('/api/search?q=' + encodeURIComponent(q) + '&limit=8');
         const box = el('searchResults');
         box.innerHTML = '';
         for (const hit of data.results || data.items || []) {
@@ -460,7 +493,7 @@
 
     el('loadBtn').onclick = loadState;
     el('saveBtn').onclick = saveLayer;
-    el('rememberBtn').onclick = remember;
+    el('editBtn').onclick = editItem;
     el('searchBtn').onclick = search;
     el('query').addEventListener('keydown', (event) => {
       if (event.key === 'Enter') search();
