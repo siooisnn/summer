@@ -53,7 +53,7 @@ http://127.0.0.1:8765/mcp
 Public MCP URL on the VPS:
 
 ```text
-https://ombre.sioois.cc/summer/mcp
+https://summer.sioois.cc/mcp
 ```
 
 The public MCP endpoint requires:
@@ -67,13 +67,13 @@ The local token copy is stored in `.summer-token.txt`. Do not commit it.
 Public health check:
 
 ```text
-https://ombre.sioois.cc/summer/health
+https://summer.sioois.cc/health
 ```
 
 Admin page:
 
 ```text
-https://ombre.sioois.cc/summer/admin
+https://summer.sioois.cc/admin
 ```
 
 The page stores `SUMMER_TOKEN` only in the browser localStorage and uses it for admin API calls.
