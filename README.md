@@ -14,12 +14,12 @@ summer 是独立记忆系统，不属于 Claude、iooi 或 Telegram。
 
 - `立夏 / lixia`：我们是谁，固定身份。
 - `小满 / xiaoman`：我们是怎样的人，会更新。
-- `芒种 / mangzhong`：来时路，由小姿写，基本固定，只追加。
+- `芒种 / mangzhong`：来时路，以整份文档保存，可追加或整体修改。
 - `夏至 / xiazhi`：稳定后深刻的事，由小k判断，带权重。
 - `小暑 / xiaoshu`：日常琐事，按需检索。
 - `rain`：未了结的事。
 - `ferry`：跨入口临时交接，24 小时后退出 wake，但不删除。
-- `sea`：只读原始材料，只能通过 `read_layer("sea")` 整读，不进入搜索。
+- `sea`：只读原始材料，只能通过 `read` 显式整读，不进入搜索。
 
 没有大暑，因为没有终点。
 
@@ -28,8 +28,8 @@ summer 是独立记忆系统，不属于 Claude、iooi 或 Telegram。
 ```powershell
 python -m src.cli wake
 python -m src.cli search summer
-python -m src.cli rain
-python -m src.cli remember "今天发生的事" --layer xiaoshu
+python -m src.cli read --layers rain ferry
+python -m src.cli edit add xiaoshu "今天发生的事"
 ```
 
 ## MCP HTTP Server
@@ -53,7 +53,7 @@ http://127.0.0.1:8765/mcp
 Public MCP URL on the VPS:
 
 ```text
-https://ombre.sioois.cc/summer/mcp
+https://summer.sioois.cc/mcp
 ```
 
 The public MCP endpoint requires:
@@ -67,13 +67,13 @@ The local token copy is stored in `.summer-token.txt`. Do not commit it.
 Public health check:
 
 ```text
-https://ombre.sioois.cc/summer/health
+https://summer.sioois.cc/health
 ```
 
 Admin page:
 
 ```text
-https://ombre.sioois.cc/summer/admin
+https://summer.sioois.cc/admin
 ```
 
 The page stores `SUMMER_TOKEN` only in the browser localStorage and uses it for admin API calls.
@@ -81,16 +81,16 @@ The page stores `SUMMER_TOKEN` only in the browser localStorage and uses it for 
 Tools:
 
 - `wake`：按 summer 顺序读取醒来上下文。
-- `remember`：写入 `xiazhi`、`xiaoshu`、`rain` 或 `ferry`。
+- `search`：统一检索立夏至 ferry 的概念层，返回层名而不是文件名；`sea` 永不进入检索。
+- `edit`：统一新增、修改和删除。立夏/小满/芒种可追加或整体修改但不可删除；夏至/小暑/rain/ferry 可按条目增删改；`sea` 全只读。
+- `read`：统一读取单层、多层、日期、单条或全库；显式全库读取包含 `sea`。
 - `daily_review`：把当天回顾落入小暑。
-- `rain`：查看或更新未了结事项。
-- `search`：检索 summer 数据和已摘出的 Claude 原话。
 
 ## Entry Rule
 
 Claude、Telegram、iooi 都只能作为入口。入口可以换，记忆源不能分裂。
 
-接入新入口时，第一步调用 `wake`；日常新增内容用 `remember` 或 `daily_review` 写回 `summer/data`。
+接入新入口时，第一步调用 `wake`；日常新增或修改内容用 `edit`，当天回顾也可用 `daily_review` 写回 `summer/data`。
 
 ## Data Rule
 

@@ -4,14 +4,12 @@ import json
 import math
 import re
 import uuid
-from dataclasses import dataclass
 from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE = ROOT.parent
 DATA_DIR = ROOT / "data"
 
 
@@ -21,15 +19,12 @@ LAYER_FILENAMES = {
     "mangzhong": "mangzhong.md",
 }
 
+DOCUMENT_LAYERS = tuple(LAYER_FILENAMES)
+ITEM_LAYERS = ("xiazhi", "xiaoshu", "rain", "ferry")
+ALL_LAYERS = DOCUMENT_LAYERS + ITEM_LAYERS + ("sea",)
+SEARCHABLE_LAYERS = DOCUMENT_LAYERS + ITEM_LAYERS
 WEIGHTED_LAYERS = ("xiazhi", "xiaoshu", "rain")
 WATERLINE_WEIGHT = 6
-
-
-@dataclass
-class SearchHit:
-    source: str
-    score: int
-    text: str
 
 
 def cst_today() -> str:
@@ -188,7 +183,6 @@ class SummerStore:
             "rain": read_json(self.data_dir / "rain.json", []),
             "xiaoshu_recent": self.xiaoshu_recent_days(days=7),
             "xiaoshu_tail": self.xiaoshu_items(limit=200),
-            "proposals": self.proposals(include_closed=False),
         }
 
     def xiazhi_items(self, limit: int = 5, min_weight: int = 6) -> list[dict[str, Any]]:
@@ -231,30 +225,6 @@ class SummerStore:
             return (0 if due_date else 1, due_date or date.max, str(item.get("title") or ""))
 
         return sorted(filtered, key=sort_key)
-
-    def list_below_waterline(self) -> dict[str, Any]:
-        sources = {
-            "xiazhi": read_json(self.data_dir / "xiazhi.json", []),
-            "xiaoshu": load_jsonl(self.data_dir / "xiaoshu.jsonl"),
-            "rain": read_json(self.data_dir / "rain.json", []),
-        }
-        items: list[dict[str, Any]] = []
-        by_layer: dict[str, int] = {}
-        for layer in WEIGHTED_LAYERS:
-            below = []
-            for item in sources[layer]:
-                weight = self._item_weight(item)
-                if weight < WATERLINE_WEIGHT:
-                    below.append({**item, "layer": layer, "weight": weight})
-            by_layer[layer] = len(below)
-            items.extend(below)
-        return {
-            "waterline": WATERLINE_WEIGHT,
-            "count": len(items),
-            "by_layer": by_layer,
-            "items": items,
-            "note": "weight < 6 的条目不会被视为稳定核心；review 后可用 update_item 提权。",
-        }
 
     def layer_stats(self) -> dict[str, Any]:
         xiazhi = read_json(self.data_dir / "xiazhi.json", [])
@@ -337,7 +307,7 @@ class SummerStore:
         # history, but sink below the active 24-hour window.
         selected.sort(key=lambda entry: entry[0])
         items = [item for _, item in selected]
-        return items[: max(1, min(50, int(limit or 3)))]
+        return items[: max(1, min(10_000, int(limit or 3)))]
 
     def add_ferry(self, content: str, title: str = "", source: str = "manual", ttl_hours: int = 24) -> dict[str, Any]:
         content = content.strip()
@@ -382,136 +352,152 @@ class SummerStore:
                 break
         return result
 
-    def xiaoshu_expiring_entries(self, window: int = 7, limit: int = 3) -> list[dict[str, Any]]:
-        window_items = self.xiaoshu_recent_entries(limit=max(1, int(window or 7)))
-        count = max(1, min(20, int(limit or 3)))
-        expiring = list(reversed(window_items))[:count]
-        return expiring
-
-    def proposals(self, include_closed: bool = False) -> list[dict[str, Any]]:
-        items = read_json(self.data_dir / "proposals.json", [])
-        if include_closed:
-            return items
-        return [item for item in items if item.get("status") == "pending"]
-
-    def propose_memory(
-        self,
-        content: str,
-        layer: str = "xiaoshu",
-        title: str = "",
-        source: str = "manual",
-        weight: int = 5,
-        tags: list[str] | None = None,
-        due: str = "",
-    ) -> dict[str, Any]:
-        if layer not in {"xiazhi", "xiaoshu", "rain"}:
-            raise ValueError(f"unknown proposal layer: {layer}")
-        content = content.strip()
-        if not content:
-            raise ValueError("proposal content cannot be empty")
-        now = cst_today()
-        item = {
-            "id": self._new_item_id("proposal", now, title, content),
-            "date": now,
-            "status": "pending",
-            "layer": layer,
-            "title": title.strip() or content[:30],
-            "content": content,
-            "source": source,
-            "weight": max(1, min(10, int(weight or 5))),
-            "due": due.strip(),
-            "tags": list(tags or []),
-        }
-        items = read_json(self.data_dir / "proposals.json", [])
-        items.append(item)
-        write_json(self.data_dir / "proposals.json", items)
-        return item
-
-    def commit_proposal(self, proposal_id: str, patch: dict[str, Any] | None = None) -> dict[str, Any]:
-        path = self.data_dir / "proposals.json"
-        proposals = read_json(path, [])
-        patch = patch or {}
-        for proposal in proposals:
-            if proposal.get("id") != proposal_id:
-                continue
-            if proposal.get("status") != "pending":
-                raise ValueError(f"proposal is not pending: {proposal_id}")
-            merged = {**proposal, **{k: v for k, v in patch.items() if k in {"layer", "title", "content", "weight", "tags", "due"}}}
-            item = self.remember(
-                content=str(merged.get("content") or ""),
-                layer=str(merged.get("layer") or "xiaoshu"),
-                title=str(merged.get("title") or ""),
-                source=f"proposal:{proposal_id}",
-                weight=int(merged.get("weight") or 5),
-                tags=list(merged.get("tags") or []),
-                due=str(merged.get("due") or ""),
-            )
-            proposal.update(merged)
-            proposal["status"] = "committed"
-            proposal["committed_date"] = cst_today()
-            proposal["committed_item_id"] = item.get("id")
-            write_json(path, proposals)
-            return {"proposal": proposal, "item": item}
-        raise KeyError(proposal_id)
-
-    def discard_proposal(self, proposal_id: str) -> dict[str, Any]:
-        path = self.data_dir / "proposals.json"
-        proposals = read_json(path, [])
-        for proposal in proposals:
-            if proposal.get("id") == proposal_id:
-                proposal["status"] = "discarded"
-                proposal["discarded_date"] = cst_today()
-                write_json(path, proposals)
-                return proposal
-        raise KeyError(proposal_id)
-
-    def read_xiaoshu_by_date(self, query: str) -> dict[str, Any]:
-        dates = parse_date_mentions(query)
-        rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
-        hits = [row for row in rows if str(row.get("date") or "") in dates]
-        return {"dates": dates, "items": hits, "count": len(hits)}
-
-    def read_layer(
+    def _read_one_layer(
         self,
         layer: str,
         limit: int = 50,
         min_weight: int = 1,
+        item_id: str = "",
+        exact_date: str = "",
         date_from: str = "",
         date_to: str = "",
         include_closed: bool = False,
+        fragment_titles: set[str] | None = None,
     ) -> dict[str, Any]:
-        limit = max(1, min(200, int(limit or 50)))
+        limit = max(1, min(10_000, int(limit or 50)))
 
         def in_range(item: dict[str, Any]) -> bool:
             item_date = str(item.get("date") or "")
+            if exact_date and item_date != exact_date:
+                return False
             if date_from and item_date and item_date < date_from:
                 return False
             if date_to and item_date and item_date > date_to:
                 return False
+            if item_id and str(item.get("id") or "") != item_id:
+                return False
+            if fragment_titles and str(item.get("title") or "").strip() not in fragment_titles:
+                return False
             return True
 
         if layer in LAYER_FILENAMES:
+            if item_id or exact_date or date_from or date_to or fragment_titles:
+                return {"layer": layer, "type": "document", "content": "", "count": 0}
             return {"layer": layer, "type": "document", "content": self.layer_text(layer), "count": 1}
         if layer == "xiazhi":
             items = [
                 item for item in read_json(self.data_dir / "xiazhi.json", [])
-                if int(item.get("weight") or 5) >= int(min_weight or 1) and in_range(item)
+                if self._item_weight(item) >= int(min_weight or 1) and in_range(item)
             ]
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
         if layer == "xiaoshu":
-            items = [item for item in load_jsonl(self.data_dir / "xiaoshu.jsonl") if in_range(item)]
+            items = [
+                item for item in load_jsonl(self.data_dir / "xiaoshu.jsonl")
+                if self._item_weight(item) >= int(min_weight or 1) and in_range(item)
+            ]
             items = sorted(items, key=lambda item: str(item.get("date") or ""), reverse=True)
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
         if layer == "rain":
-            items = self.rain_items(include_closed=include_closed)
+            items = [
+                item for item in self.rain_items(include_closed=include_closed)
+                if self._item_weight(item) >= int(min_weight or 1) and in_range(item)
+            ]
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
         if layer == "ferry":
-            items = self.ferry_items(include_expired=include_closed, limit=limit)
+            items = [
+                item for item in self.ferry_items(include_expired=include_closed, limit=limit)
+                if in_range(item)
+            ]
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
         if layer == "sea":
-            items = self.sea_files()
+            items = [item for item in self.sea_files() if in_range(item)]
             return {"layer": "sea", "type": "items", "items": items, "count": len(items)}
         raise ValueError(f"unknown layer: {layer}")
+
+    def read(
+        self,
+        layers: list[str] | None = None,
+        all_layers: bool = False,
+        ref: str = "",
+        item_id: str = "",
+        date_value: str = "",
+        date_from: str = "",
+        date_to: str = "",
+        limit: int = 50,
+        min_weight: int = 1,
+        include_closed: bool = False,
+    ) -> dict[str, Any]:
+        selected = list(layers or [])
+        fragment_titles: set[str] | None = None
+        cleaned: dict[str, Any] | None = None
+
+        if ref:
+            cleaned = self.clean_search_query(ref)
+            if cleaned.get("kind") == "xiaoshu_fragment":
+                selected = selected or ["xiaoshu"]
+                fragment_titles = {f"小暑碎片 {num}" for num in cleaned.get("fragments", [])}
+            elif cleaned.get("kind") == "date":
+                selected = selected or ["xiaoshu"]
+                mentioned = list(cleaned.get("dates") or [])
+                if mentioned and not date_value:
+                    date_value = str(mentioned[0])
+            else:
+                aliases = {
+                    "立夏": "lixia", "lixia": "lixia",
+                    "小满": "xiaoman", "xiaoman": "xiaoman",
+                    "芒种": "mangzhong", "mangzhong": "mangzhong",
+                    "夏至": "xiazhi", "xiazhi": "xiazhi",
+                    "小暑": "xiaoshu", "xiaoshu": "xiaoshu",
+                    "rain": "rain",
+                    "渡口": "ferry", "ferry": "ferry",
+                    "sea": "sea",
+                }
+                if not selected:
+                    for alias, layer in aliases.items():
+                        if alias in ref:
+                            selected = [layer]
+                            break
+                if not item_id and not selected:
+                    item_id = ref
+
+        full_store = all_layers or (
+            not selected
+            and not ref
+            and not item_id
+            and not date_value
+            and not date_from
+            and not date_to
+        )
+        if all_layers or not selected:
+            selected = list(ALL_LAYERS)
+        selected = list(dict.fromkeys(str(layer) for layer in selected))
+        unknown = [layer for layer in selected if layer not in ALL_LAYERS]
+        if unknown:
+            raise ValueError(f"unknown layer(s): {', '.join(unknown)}")
+
+        results = [
+            self._read_one_layer(
+                layer,
+                limit=10_000 if full_store else limit,
+                min_weight=min_weight,
+                item_id=item_id,
+                exact_date=date_value,
+                date_from=date_from,
+                date_to=date_to,
+                include_closed=include_closed or full_store or bool(item_id),
+                fragment_titles=fragment_titles,
+            )
+            for layer in selected
+        ]
+        response: dict[str, Any] = {
+            "layers": selected,
+            "results": results,
+            "count": sum(int(result.get("count") or 0) for result in results),
+        }
+        if ref:
+            response["ref"] = ref
+            response["cleaned"] = cleaned
+        return response
 
     def xiaoshu_recent_days(self, days: int = 7) -> list[dict[str, Any]]:
         rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
@@ -592,11 +578,12 @@ class SummerStore:
             parts.append(str(item.get("content") or "").strip())
 
         if include_xiaoshu or query:
-            hits = self.search(query, limit=5) if query else []
+            hits = self.search(query, layers=["xiaoshu"], limit=5).get("results", []) if query else []
             parts += ["", "## 小暑：按需补充检索"]
             if hits:
                 for hit in hits:
-                    parts.append(f"- {hit.source}：{hit.text[:220]}")
+                    label = str(hit.get("title") or hit.get("date") or "小暑")
+                    parts.append(f"- {label}：{str(hit.get('content') or '')[:220]}")
             elif include_xiaoshu:
                 for item in self.xiaoshu_items():
                     parts.append(f"- {item.get('date', '')}：{item.get('content', '')}")
@@ -609,16 +596,7 @@ class SummerStore:
         ]
         return "\n".join(parts).strip()
 
-    def expiring(self, window: int = 7, limit: int = 3) -> dict[str, Any]:
-        items = self.xiaoshu_expiring_entries(window=window, limit=limit)
-        return {
-            "window": max(1, int(window or 7)),
-            "items": items,
-            "count": len(items),
-            "note": "这些是当前小暑 wake 窗口里最靠后的条目，适合翻看后决定是否提炼进夏至。",
-        }
-
-    def remember(
+    def _add_item(
         self,
         content: str,
         layer: str = "xiazhi",
@@ -627,7 +605,11 @@ class SummerStore:
         weight: int = 5,
         tags: list[str] | None = None,
         due: str = "",
+        ttl_hours: int = 24,
     ) -> dict[str, Any]:
+        content = content.strip()
+        if not content:
+            raise ValueError(f"{layer} content cannot be empty")
         now = cst_today()
         tags = tags or []
         item_id = self._new_item_id(layer, now, title, content)
@@ -676,25 +658,10 @@ class SummerStore:
             write_json(self.data_dir / "rain.json", items)
             return item
         if layer == "ferry":
-            return self.add_ferry(content=content, title=title, source=source, ttl_hours=24)
+            return self.add_ferry(content=content, title=title, source=source, ttl_hours=ttl_hours)
         raise ValueError(f"unknown layer: {layer}")
 
-    def add_sea_file(self, title: str, content: str, filename: str = "") -> dict[str, Any]:
-        now = cst_today()
-        item = {
-            "id": self._new_item_id("sea-file", now, filename or title, content),
-            "date": now,
-            "title": title or filename or content[:30],
-            "filename": filename,
-            "content": content,
-            "source": "upload",
-        }
-        items = self.sea_files()
-        items.append(item)
-        write_json(self.data_dir / "sea_files.json", items)
-        return item
-
-    def update_item(self, layer: str, item_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+    def _update_entry(self, layer: str, item_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         allowed = {"title", "content", "weight", "tags", "status", "due", "state"}
         clean = {k: v for k, v in patch.items() if k in allowed}
         if layer == "xiazhi":
@@ -721,6 +688,11 @@ class SummerStore:
             for item in items:
                 if item.get("id") == item_id:
                     item.update({k: v for k, v in patch.items() if k in {"title", "content", "expires_at"}})
+                    if "ttl_hours" in patch:
+                        ttl = max(1, min(168, int(patch["ttl_hours"] or 24)))
+                        item["ttl_hours"] = ttl
+                        now_dt = datetime.now(timezone(timedelta(hours=8)))
+                        item["expires_at"] = (now_dt + timedelta(hours=ttl)).isoformat()
                     write_json(path, items)
                     return item
         if layer == "xiaoshu":
@@ -732,17 +704,9 @@ class SummerStore:
                     item["weight"] = self._item_weight(item)
                     write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in items) + "\n")
                     return item
-        if layer == "sea_file":
-            path = self.data_dir / "sea_files.json"
-            items = self.sea_files()
-            for item in items:
-                if item.get("id") == item_id:
-                    item.update({k: v for k, v in patch.items() if k in {"title", "content", "filename"}})
-                    write_json(path, items)
-                    return item
         raise KeyError(item_id)
 
-    def delete_item(self, layer: str, item_id: str) -> dict[str, Any]:
+    def _delete_entry(self, layer: str, item_id: str) -> dict[str, Any]:
         if layer == "xiazhi":
             path = self.data_dir / "xiazhi.json"
             items = read_json(path, [])
@@ -775,15 +739,83 @@ class SummerStore:
                 raise KeyError(item_id)
             write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in kept) + ("\n" if kept else ""))
             return {"deleted": item_id}
-        if layer == "sea_file":
-            path = self.data_dir / "sea_files.json"
-            items = self.sea_files()
-            kept, deleted = self._delete_first_by_id(items, item_id)
-            if not deleted:
-                raise KeyError(item_id)
-            write_json(path, kept)
-            return {"deleted": item_id}
         raise KeyError(item_id)
+
+    def edit(
+        self,
+        action: str,
+        layer: str,
+        item_id: str = "",
+        content: str | None = None,
+        title: str | None = None,
+        source: str = "manual",
+        weight: int | None = None,
+        tags: list[str] | None = None,
+        due: str | None = None,
+        status: str | None = None,
+        state: str | None = None,
+        ttl_hours: int | None = None,
+        expires_at: str | None = None,
+    ) -> dict[str, Any]:
+        action = action.strip().lower()
+        layer = layer.strip().lower()
+        if action not in {"add", "update", "delete"}:
+            raise ValueError("action must be add, update, or delete")
+        if layer not in ALL_LAYERS:
+            raise ValueError(f"unknown layer: {layer}")
+        if layer == "sea":
+            raise ValueError("sea is read-only and cannot be edited")
+
+        if layer in DOCUMENT_LAYERS:
+            if action == "delete":
+                raise ValueError(f"{layer} is a document layer and cannot be deleted")
+            if content is None or not content.strip():
+                raise ValueError(f"{layer} content cannot be empty")
+            if action == "add":
+                current = self.layer_text(layer).rstrip()
+                merged = f"{current}\n\n{content.strip()}" if current else content.strip()
+                result = self.update_layer(layer, merged)
+            else:
+                result = self.update_layer(layer, content)
+            return {"action": action, "layer": layer, "result": result}
+
+        if action == "add":
+            result = self._add_item(
+                content=str(content or ""),
+                layer=layer,
+                title=str(title or ""),
+                source=source,
+                weight=int(weight if weight is not None else 5),
+                tags=list(tags or []),
+                due=str(due or ""),
+                ttl_hours=int(ttl_hours if ttl_hours is not None else 24),
+            )
+            return {"action": action, "layer": layer, "result": result}
+
+        if not item_id.strip():
+            raise ValueError(f"item_id is required to {action} {layer}")
+        if action == "delete":
+            result = self._delete_entry(layer, item_id)
+            return {"action": action, "layer": layer, "result": result}
+
+        patch: dict[str, Any] = {}
+        for key, value in {
+            "title": title,
+            "content": content,
+            "weight": weight,
+            "tags": tags,
+            "due": due,
+            "status": status,
+            "state": state,
+            "ttl_hours": ttl_hours,
+            "expires_at": expires_at,
+        }.items():
+            if value is not None:
+                patch[key] = value
+        if not patch:
+            raise ValueError("provide at least one field to update")
+        result = self._update_entry(layer, item_id, patch)
+        return {"action": action, "layer": layer, "result": result}
 
     def review_day(self, day: str, content: str) -> dict[str, Any]:
         item = {
@@ -797,45 +829,56 @@ class SummerStore:
         append_jsonl(self.data_dir / "xiaoshu.jsonl", item)
         return item
 
-    def update_rain(self, item_id: str, status: str) -> dict[str, Any]:
-        items = read_json(self.data_dir / "rain.json", [])
-        for item in items:
-            if item.get("id") == item_id:
-                item["status"] = status
-                write_json(self.data_dir / "rain.json", items)
-                return item
-        raise KeyError(item_id)
-
-    def search(self, query: str, limit: int = 8) -> list[SearchHit]:
-        terms = normalize_query(query)
-        if not terms:
-            return []
-        hits: list[SearchHit] = []
-        paths = [
-            path
-            for path in list(self.data_dir.glob("*.md")) + list(self.data_dir.glob("*.json")) + list(self.data_dir.glob("*.jsonl"))
-            if path.name not in {"claude_quotes.md", "xiaoshu_originals.md", "sea_files.json"}
-        ]
-        for path in paths:
-            text = read_text(path)
-            score = score_text(text, terms)
-            if score <= 0:
-                continue
-            hits.append(SearchHit(source=str(path.relative_to(WORKSPACE)), score=score, text=self._snippet(text, terms)))
-        return sorted(hits, key=lambda h: h.score, reverse=True)[:limit]
-
-    def search_structured(self, query: str, limit: int = 8) -> dict[str, Any]:
-        terms = normalize_query(query)
-        dates = parse_date_mentions(query)
-        compact_query = compact_text(query)
+    def search(
+        self,
+        query: str,
+        layers: list[str] | None = None,
+        limit: int = 8,
+        date_from: str = "",
+        date_to: str = "",
+        min_weight: int = 1,
+        include_closed: bool = True,
+    ) -> dict[str, Any]:
+        cleaned = self.clean_search_query(query)
+        effective_query = str(cleaned.get("query") or query)
+        terms = normalize_query(effective_query)
+        dates = list(cleaned.get("dates") or parse_date_mentions(query))
+        compact_query = compact_text(effective_query)
         chinese_query = re.sub(r"[^\u4e00-\u9fff]", "", query)
         weak_match_threshold = min(5, max(2, len(chinese_query) // 4)) if len(chinese_query) >= 8 else 1
+        requested = list(layers or SEARCHABLE_LAYERS)
+        unknown = [layer for layer in requested if layer not in ALL_LAYERS]
+        if unknown:
+            raise ValueError(f"unknown layer(s): {', '.join(unknown)}")
+        selected = list(dict.fromkeys(layer for layer in requested if layer in SEARCHABLE_LAYERS))
+        excluded = [layer for layer in requested if layer == "sea"]
         if not terms and not dates:
-            return {"query": query, "results": [], "count": 0}
+            return {
+                "query": query,
+                "cleaned": cleaned,
+                "layers": selected,
+                "excluded_layers": excluded,
+                "results": [],
+                "count": 0,
+            }
 
         results: list[dict[str, Any]] = []
 
-        def add(layer: str, item: dict[str, Any], source: str) -> None:
+        def in_range(item: dict[str, Any]) -> bool:
+            item_date = str(item.get("date") or "")
+            if date_from and item_date and item_date < date_from:
+                return False
+            if date_to and item_date and item_date > date_to:
+                return False
+            return True
+
+        def add(layer: str, item: dict[str, Any]) -> None:
+            if layer not in selected or not in_range(item):
+                return
+            if layer in WEIGHTED_LAYERS and self._item_weight(item) < int(min_weight or 1):
+                return
+            if layer == "rain" and not include_closed and item.get("status") == "closed":
+                return
             title = str(item.get("title") or "")
             content = str(item.get("content") or "")
             item_date = str(item.get("date") or "")
@@ -853,7 +896,6 @@ class SummerStore:
                 return
             results.append({
                 "layer": layer,
-                "source": source,
                 "score": score,
                 "id": item.get("id"),
                 "date": item_date,
@@ -861,13 +903,14 @@ class SummerStore:
                 "content": content,
             })
 
-        for layer, filename in LAYER_FILENAMES.items():
+        for layer in LAYER_FILENAMES:
+            if layer not in selected:
+                continue
             content = self.layer_text(layer)
             score = score_text(content, terms)
             if score >= weak_match_threshold:
                 results.append({
                     "layer": layer,
-                    "source": filename,
                     "score": score,
                     "date": "",
                     "title": layer,
@@ -875,17 +918,25 @@ class SummerStore:
                 })
 
         for item in read_json(self.data_dir / "xiazhi.json", []):
-            add("xiazhi", item, "xiazhi.json")
+            add("xiazhi", item)
         for item in load_jsonl(self.data_dir / "xiaoshu.jsonl"):
-            add("xiaoshu", item, "xiaoshu.jsonl")
+            add("xiaoshu", item)
         for item in read_json(self.data_dir / "rain.json", []):
-            add("rain", item, "rain.json")
+            add("rain", item)
         for item in read_json(self.data_dir / "ferry.json", []):
-            add("ferry", item, "ferry.json")
+            add("ferry", item)
 
         results.sort(key=lambda item: (int(item.get("score") or 0), str(item.get("date") or "")), reverse=True)
         limited = results[: max(1, min(50, int(limit or 8)))]
-        return {"query": query, "dates": dates, "results": limited, "count": len(results)}
+        return {
+            "query": query,
+            "cleaned": cleaned,
+            "layers": selected,
+            "excluded_layers": excluded,
+            "dates": dates,
+            "results": limited,
+            "count": len(results),
+        }
 
     def clean_search_query(self, query: str) -> dict[str, Any]:
         text = query.strip()
@@ -913,51 +964,6 @@ class SummerStore:
         compact = re.sub(r"[？?！!。~～]+", " ", compact).strip()
         label = compact[:28] + ("…" if len(compact) > 28 else "")
         return {"query": compact or text, "label": label or text[:28], "kind": "text"}
-
-    def read_by_ref(self, ref: str, limit: int = 20) -> dict[str, Any]:
-        cleaned = self.clean_search_query(ref)
-        rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
-
-        if cleaned.get("kind") == "xiaoshu_fragment":
-            wanted = {f"小暑碎片 {num}" for num in cleaned.get("fragments", [])}
-            items = [row for row in rows if str(row.get("title") or "").strip() in wanted]
-            return {"ref": ref, "cleaned": cleaned, "layer": "xiaoshu", "items": items, "count": len(items)}
-
-        if cleaned.get("kind") == "date":
-            result = self.read_xiaoshu_by_date(ref)
-            result["ref"] = ref
-            result["cleaned"] = cleaned
-            result["layer"] = "xiaoshu"
-            return result
-
-        layer_aliases = {
-            "立夏": "lixia", "lixia": "lixia",
-            "小满": "xiaoman", "xiaoman": "xiaoman",
-            "芒种": "mangzhong", "mangzhong": "mangzhong",
-            "夏至": "xiazhi", "xiazhi": "xiazhi",
-            "小暑": "xiaoshu", "xiaoshu": "xiaoshu",
-            "rain": "rain",
-            "渡口": "ferry", "ferry": "ferry",
-        }
-        for key, layer in layer_aliases.items():
-            if key in ref:
-                result = self.read_layer(layer, limit=limit, min_weight=1, include_closed=True)
-                result["ref"] = ref
-                result["cleaned"] = cleaned
-                return result
-
-        result = self.search_structured(str(cleaned.get("query") or ref), limit=limit)
-        result["ref"] = ref
-        result["cleaned"] = cleaned
-        return result
-
-    def search_clean(self, query: str, limit: int = 8) -> dict[str, Any]:
-        cleaned = self.clean_search_query(query)
-        if cleaned.get("kind") in {"xiaoshu_fragment", "date"}:
-            return self.read_by_ref(query, limit=limit)
-        result = self.search_structured(str(cleaned.get("query") or query), limit=limit)
-        result["cleaned"] = cleaned
-        return result
 
     @staticmethod
     def _snippet(text: str, terms: list[str]) -> str:

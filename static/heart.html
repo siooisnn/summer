@@ -625,14 +625,14 @@
           }
         }
         if (!data) throw lastError || new Error('检索失败');
-        const hits = data.hits || [];
+        const hits = data.results || [];
         $('searchResults').innerHTML = hits.length
           ? hits.map(h => `
-            <div class="search-result">
-              <div class="sr-source">${esc(h.source)} &middot; ${h.score}</div>
-              <div class="sr-text">${esc(h.text)}</div>
-            </div>
-          `).join('')
+              <div class="search-result">
+                <div class="sr-source">${esc(h.layer)}${h.date ? ' &middot; ' + esc(h.date) : ''} &middot; ${h.score}</div>
+                <div class="sr-text">${esc(h.content || '')}</div>
+              </div>
+            `).join('')
           : '<div class="empty">没有找到</div>';
       } catch (e) {
         $('searchResults').innerHTML = `<div class="empty">${esc(e.message)}</div>`;

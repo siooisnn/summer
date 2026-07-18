@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.store import SummerStore
+from src.store import ALL_LAYERS, SummerStore
 
 
 class SeaAndSunnyRemovalTests(unittest.TestCase):
@@ -13,6 +13,8 @@ class SeaAndSunnyRemovalTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory(dir=Path.cwd())
         self.data_dir = Path(self.temp_dir.name)
         self.store = SummerStore(self.data_dir)
+        for name in ("lixia", "xiaoman", "mangzhong"):
+            (self.data_dir / f"{name}.md").write_text(name, encoding="utf-8")
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
@@ -23,35 +25,27 @@ class SeaAndSunnyRemovalTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def test_snapshot_and_read_layer_use_only_sea_files(self) -> None:
+    def test_explicit_read_can_include_full_sea(self) -> None:
         rows = [
             {"id": "sea-1", "title": "first", "content": "one"},
             {"id": "sea-2", "title": "second", "content": "two"},
         ]
         self.write_json("sea_files.json", rows)
 
-        snapshot = self.store.snapshot()
-        result = self.store.read_layer("sea", limit=1)
+        single = self.store.read(layers=["sea"], limit=1)
+        all_layers = self.store.read(all_layers=True)
 
-        self.assertEqual(rows, snapshot["sea_files"])
-        self.assertNotIn("sunny", snapshot)
-        self.assertNotIn("sunny_files", snapshot)
-        self.assertEqual(2, result["count"])
-        self.assertEqual(rows, result["items"])
-        with self.assertRaises(ValueError):
-            self.store.read_layer("sunny")
+        self.assertEqual(rows, single["results"][0]["items"])
+        self.assertEqual(list(ALL_LAYERS), all_layers["layers"])
+        sea = next(result for result in all_layers["results"] if result["layer"] == "sea")
+        self.assertEqual(rows, sea["items"])
 
-    def test_sea_file_add_update_and_delete_use_sea_file_layer(self) -> None:
-        added = self.store.add_sea_file("title", "body", "source.txt")
-        self.assertTrue(added["id"].startswith("sea-file-"))
-
-        updated = self.store.update_item("sea_file", added["id"], {"title": "updated"})
-        self.assertEqual("updated", updated["title"])
-        self.assertTrue((self.data_dir / "sea_files.json").exists())
-
-        deleted = self.store.delete_item("sea_file", added["id"])
-        self.assertEqual({"deleted": added["id"]}, deleted)
-        self.assertEqual([], self.store.sea_files())
+    def test_sea_is_hard_read_only_for_all_edit_actions(self) -> None:
+        for action in ("add", "update", "delete"):
+            with self.subTest(action=action):
+                with self.assertRaisesRegex(ValueError, "sea is read-only"):
+                    self.store.edit(action, "sea", item_id="sea-1", content="blocked")
+        self.assertFalse((self.data_dir / "sea_files.json").exists())
 
     def test_review_day_writes_only_xiaoshu(self) -> None:
         item = self.store.review_day("2026-07-16", "review body")
@@ -61,21 +55,28 @@ class SeaAndSunnyRemovalTests(unittest.TestCase):
         self.assertEqual("daily_review", item["source"])
         self.assertFalse((self.data_dir / "sunny.json").exists())
 
-    def test_sea_never_enters_search(self) -> None:
+    def test_sea_never_enters_search_and_results_never_expose_filenames(self) -> None:
         marker = "SEA_ONLY_MARKER_7291"
         self.write_json("sea_files.json", [{"id": "sea-1", "title": "sea", "content": marker}])
+        self.write_json("xiazhi.json", [{"id": "xz-1", "title": "summer", "content": "layer marker", "weight": 7}])
 
-        self.assertEqual([], self.store.search(marker))
-        self.assertEqual([], self.store.search_structured(marker)["results"])
-        self.assertEqual([], self.store.search_clean(marker)["results"])
-        self.assertEqual([], self.store.read_by_ref("sea")["results"])
+        sea_search = self.store.search(marker)
+        layer_search = self.store.search("layer marker")
+        explicit_sea = self.store.search(marker, layers=["sea"])
+
+        self.assertEqual([], sea_search["results"])
+        self.assertEqual(["sea"], explicit_sea["excluded_layers"])
+        self.assertEqual([], explicit_sea["results"])
+        self.assertEqual("xiazhi", layer_search["results"][0]["layer"])
+        self.assertNotIn("source", layer_search["results"][0])
+        self.assertNotIn(".json", json.dumps(layer_search, ensure_ascii=False))
 
     def test_legacy_sunny_write_paths_are_rejected(self) -> None:
         with self.assertRaises(ValueError):
-            self.store.remember("legacy", layer="sunny")
+            self.store.edit("add", "sunny", content="legacy")
 
         result = subprocess.run(
-            [sys.executable, "-m", "src.cli", "remember", "legacy", "--layer", "sunny"],
+            [sys.executable, "-m", "src.cli", "edit", "add", "sunny", "legacy"],
             cwd=Path.cwd(),
             capture_output=True,
             text=True,

@@ -28,17 +28,33 @@ def main() -> None:
 
     search = sub.add_parser("search")
     search.add_argument("query")
+    search.add_argument("--layers", nargs="*", default=[])
+    search.add_argument("--limit", type=int, default=8)
 
-    remember = sub.add_parser("remember")
-    remember.add_argument("content")
-    remember.add_argument("--layer", default="xiazhi", choices=["xiazhi", "xiaoshu", "rain", "ferry"])
-    remember.add_argument("--title", default="")
-    remember.add_argument("--source", default="manual")
-    remember.add_argument("--weight", type=int, default=5)
-    remember.add_argument("--due", default="")
+    edit = sub.add_parser("edit")
+    edit.add_argument("action", choices=["add", "update", "delete"])
+    edit.add_argument("layer", choices=["lixia", "xiaoman", "mangzhong", "xiazhi", "xiaoshu", "rain", "ferry", "sea"])
+    edit.add_argument("content", nargs="?", default=None)
+    edit.add_argument("--id", dest="item_id", default="")
+    edit.add_argument("--title", default=None)
+    edit.add_argument("--source", default="manual")
+    edit.add_argument("--weight", type=int, default=None)
+    edit.add_argument("--due", default=None)
+    edit.add_argument("--status", default=None)
+    edit.add_argument("--ttl-hours", type=int, default=None)
 
-    rain = sub.add_parser("rain")
-    rain.add_argument("--include-closed", action="store_true")
+    read = sub.add_parser("read")
+    read.add_argument("--layers", nargs="*", default=[])
+    read.add_argument("--all", action="store_true")
+    read.add_argument("--ref", default="")
+    read.add_argument("--id", dest="item_id", default="")
+    read.add_argument("--date", default="")
+    read.add_argument("--include-closed", action="store_true")
+    read.add_argument("--limit", type=int, default=50)
+
+    daily_review = sub.add_parser("daily-review")
+    daily_review.add_argument("date")
+    daily_review.add_argument("content")
 
     args = parser.parse_args()
     store = SummerStore()
@@ -46,20 +62,35 @@ def main() -> None:
     if args.cmd == "wake":
         print(store.wake(query=args.query))
     elif args.cmd == "search":
-        for hit in store.search(args.query):
-            print(f"[{hit.score}] {hit.source}\n{hit.text}\n")
-    elif args.cmd == "remember":
-        item = store.remember(
-            args.content,
+        result = store.search(args.query, layers=args.layers or None, limit=args.limit)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.cmd == "edit":
+        result = store.edit(
+            action=args.action,
             layer=args.layer,
+            item_id=args.item_id,
+            content=args.content,
             title=args.title,
             source=args.source,
             weight=args.weight,
             due=args.due,
+            status=args.status,
+            ttl_hours=args.ttl_hours,
         )
-        print(json.dumps(item, ensure_ascii=False, indent=2))
-    elif args.cmd == "rain":
-        print(json.dumps(store.rain_items(include_closed=args.include_closed), ensure_ascii=False, indent=2))
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.cmd == "read":
+        result = store.read(
+            layers=args.layers or None,
+            all_layers=args.all,
+            ref=args.ref,
+            item_id=args.item_id,
+            date_value=args.date,
+            include_closed=args.include_closed,
+            limit=args.limit,
+        )
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.cmd == "daily-review":
+        print(json.dumps(store.review_day(args.date, args.content), ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
@@ -124,6 +155,14 @@ def verify_pkce(code_verifier: str, code_challenge: str, method: str) -> bool:
     return secrets.compare_digest(computed, code_challenge)
 
 
+TOOL_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {"result": {"type": "string"}},
+    "required": ["result"],
+}
+LAYER_ENUM = ["lixia", "xiaoman", "mangzhong", "xiazhi", "xiaoshu", "rain", "ferry", "sea"]
+SEARCH_LAYER_ENUM = LAYER_ENUM[:-1]
+
 TOOLS = [
     {
         "name": "wake",
@@ -137,197 +176,79 @@ TOOLS = [
                 "include_xiaoshu": {"type": "boolean", "default": False},
             },
         },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+        "outputSchema": TOOL_OUTPUT_SCHEMA,
     },
     {
-        "name": "remember",
-        "description": "写入一条 summer 记忆。layer 可选 xiazhi/xiaoshu/rain/ferry。芒种和 sea 只读，不能写入或修改。",
+        "name": "search",
+        "description": "Search summer's conceptual layers and return structured layer/date/title/content results. Searches 立夏 through ferry only; sea is always excluded. Natural-language cleanup and exact-date matching are built in.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "content": {"type": "string"},
-                "layer": {"type": "string", "default": "xiazhi"},
-                "title": {"type": "string", "default": ""},
-                "source": {"type": "string", "default": "manual"},
-                "weight": {"type": "integer", "default": 5},
-                "tags": {"type": "array", "items": {"type": "string"}, "default": []},
-                "due": {"type": "string", "default": ""},
+                "query": {"type": "string"},
+                "layers": {"type": "array", "items": {"type": "string", "enum": SEARCH_LAYER_ENUM}},
+                "limit": {"type": "integer", "default": 8, "minimum": 1, "maximum": 50},
+                "date_from": {"type": "string", "default": ""},
+                "date_to": {"type": "string", "default": ""},
+                "min_weight": {"type": "integer", "default": 1, "minimum": 1, "maximum": 10},
+                "include_closed": {"type": "boolean", "default": True},
             },
-            "required": ["content"],
+            "required": ["query"],
         },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+        "outputSchema": TOOL_OUTPUT_SCHEMA,
     },
     {
-        "name": "update_item",
-        "description": "更新已有的 rain/xiazhi/xiaoshu 条目。可修改 title、content、weight；rain 还可修改 status。",
+        "name": "edit",
+        "description": "Add, update, or delete summer content. Document layers lixia/xiaoman/mangzhong support add (append) and update (replace), but never delete. Item layers xiazhi/xiaoshu/rain/ferry support add/update/delete by item_id. sea is strictly read-only.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "layer": {"type": "string", "enum": ["rain", "xiazhi", "xiaoshu"]},
-                "item_id": {"type": "string"},
+                "action": {"type": "string", "enum": ["add", "update", "delete"]},
+                "layer": {"type": "string", "enum": LAYER_ENUM},
+                "item_id": {"type": "string", "default": ""},
                 "title": {"type": "string"},
                 "content": {"type": "string"},
+                "source": {"type": "string", "default": "manual"},
                 "weight": {"type": "integer", "minimum": 1, "maximum": 10},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "due": {"type": "string"},
                 "status": {"type": "string"},
+                "state": {"type": "string"},
+                "ttl_hours": {"type": "integer", "minimum": 1, "maximum": 168},
+                "expires_at": {"type": "string"},
             },
-            "required": ["layer", "item_id"],
+            "required": ["action", "layer"],
         },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+        "outputSchema": TOOL_OUTPUT_SCHEMA,
     },
     {
-        "name": "list_below_waterline",
-        "description": "列出 rain/xiazhi/xiaoshu 中所有 weight < 6 的条目，供 review 后提权。缺失 weight 按 5 计算。",
-        "inputSchema": {"type": "object", "properties": {}},
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+        "name": "read",
+        "description": "Read one layer, several layers, one item, an exact date, a natural reference, or the full eight-layer summer store. Unlike search, explicit read may include sea.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "layers": {"type": "array", "items": {"type": "string", "enum": LAYER_ENUM}},
+                "all": {"type": "boolean", "default": False},
+                "ref": {"type": "string", "default": ""},
+                "item_id": {"type": "string", "default": ""},
+                "date": {"type": "string", "default": ""},
+                "date_from": {"type": "string", "default": ""},
+                "date_to": {"type": "string", "default": ""},
+                "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200},
+                "min_weight": {"type": "integer", "default": 1, "minimum": 1, "maximum": 10},
+                "include_closed": {"type": "boolean", "default": False},
+            },
+        },
+        "outputSchema": TOOL_OUTPUT_SCHEMA,
     },
     {
         "name": "daily_review",
-        "description": "把当天回顾落入小暑。sea 只读，不更新 sea。",
+        "description": "把当天回顾落入小暑。小暑不是日更任务；有内容时才写。sea 始终只读。",
         "inputSchema": {
             "type": "object",
             "properties": {"date": {"type": "string"}, "content": {"type": "string"}},
             "required": ["date", "content"],
         },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "rain",
-        "description": "查看或更新未了结事项。传 item_id 和 status 可更新状态。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "include_closed": {"type": "boolean", "default": False},
-                "item_id": {"type": "string", "default": ""},
-                "status": {"type": "string", "default": ""},
-            },
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "search",
-        "description": "按关键词检索 summer 数据和已摘出的 Claude 原话。",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 8}},
-            "required": ["query"],
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "read_xiaoshu_by_date",
-        "description": "Read xiaoshu diary entries by exact date. Supports 6.17, 6月17日, and 2026-06-17.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"query": {"type": "string"}},
-            "required": ["query"],
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "read_layer",
-        "description": "Read one summer layer. layer can be lixia/xiaoman/mangzhong/xiazhi/xiaoshu/rain/ferry/sea.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "layer": {"type": "string"},
-                "limit": {"type": "integer", "default": 50},
-                "min_weight": {"type": "integer", "default": 1},
-                "date_from": {"type": "string", "default": ""},
-                "date_to": {"type": "string", "default": ""},
-                "include_closed": {"type": "boolean", "default": False},
-            },
-            "required": ["layer"],
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "search_structured",
-        "description": "Structured summer search with layer/date/title/content/score. Exact date matches are prioritized.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 8}},
-            "required": ["query"],
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "propose_memory",
-        "description": "Create a pending memory proposal for xiazhi/xiaoshu/rain/ferry. Does not write into summer until committed. Mangzhong and sea are read-only. Only propose xiaoshu when something is worth keeping; do not turn diaries into a daily task.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "content": {"type": "string"},
-                "layer": {"type": "string", "default": "xiaoshu"},
-                "title": {"type": "string", "default": ""},
-                "source": {"type": "string", "default": "manual"},
-                "weight": {"type": "integer", "default": 5},
-                "tags": {"type": "array", "items": {"type": "string"}, "default": []},
-                "due": {"type": "string", "default": ""},
-            },
-            "required": ["content"],
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "list_proposals",
-        "description": "List pending memory proposals, or all proposals when include_closed is true.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"include_closed": {"type": "boolean", "default": False}},
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "commit_proposal",
-        "description": "Commit a pending proposal into summer. Optional patch can edit layer/title/content/weight/tags/due before commit.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"proposal_id": {"type": "string"}, "patch": {"type": "object", "default": {}}},
-            "required": ["proposal_id"],
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "discard_proposal",
-        "description": "Discard a pending memory proposal.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"proposal_id": {"type": "string"}},
-            "required": ["proposal_id"],
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "read_by_ref",
-        "description": "Read memory by exact-ish reference, such as 小暑碎片6, 6.17日记, or 夏至.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"ref": {"type": "string"}, "limit": {"type": "integer", "default": 20}},
-            "required": ["ref"],
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "search_clean",
-        "description": "Clean a natural language memory query, then run structured summer search.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 8}},
-            "required": ["query"],
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
-    },
-    {
-        "name": "expiring",
-        "description": "Return the oldest xiaoshu entries still inside the current wake window, so they can be reviewed and optionally distilled into xiazhi.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "window": {"type": "integer", "default": 7},
-                "limit": {"type": "integer", "default": 3},
-            },
-        },
-        "outputSchema": {"type": "object", "properties": {"result": {"type": "string"}}, "required": ["result"]},
+        "outputSchema": TOOL_OUTPUT_SCHEMA,
     },
 ]
 
@@ -391,34 +312,42 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
             if not self.authorized():
                 self.send_auth_error()
                 return
-            query = urllib.parse.parse_qs(parsed.query).get("q", [""])[0]
-            hits = SummerStore().search(query, limit=20)
-            self.send_json({"hits": [hit.__dict__ for hit in hits]})
-            return
-        if parsed.path == "/api/search_clean":
-            if not self.authorized():
-                self.send_auth_error()
-                return
             params = urllib.parse.parse_qs(parsed.query)
             query = params.get("q", [""])[0]
             limit = int(params.get("limit", ["8"])[0] or 8)
-            self.send_json(SummerStore().search_clean(query, limit=limit))
+            layers = [layer for layer in params.get("layers", [""])[0].split(",") if layer]
+            self.send_json(
+                SummerStore().search(
+                    query,
+                    layers=layers or None,
+                    limit=limit,
+                    date_from=params.get("date_from", [""])[0],
+                    date_to=params.get("date_to", [""])[0],
+                    min_weight=int(params.get("min_weight", ["1"])[0] or 1),
+                    include_closed=params.get("include_closed", ["1"])[0] in {"1", "true", "yes"},
+                )
+            )
             return
-        if parsed.path == "/api/read_by_ref":
+        if parsed.path == "/api/read":
             if not self.authorized():
                 self.send_auth_error()
                 return
             params = urllib.parse.parse_qs(parsed.query)
-            ref = params.get("ref", [""])[0]
-            limit = int(params.get("limit", ["20"])[0] or 20)
-            self.send_json(SummerStore().read_by_ref(ref, limit=limit))
-            return
-        if parsed.path == "/api/proposals":
-            if not self.authorized():
-                self.send_auth_error()
-                return
-            include_closed = urllib.parse.parse_qs(parsed.query).get("include_closed", ["0"])[0] in {"1", "true", "yes"}
-            self.send_json({"proposals": SummerStore().proposals(include_closed=include_closed)})
+            layers = [layer for layer in params.get("layers", [""])[0].split(",") if layer]
+            self.send_json(
+                SummerStore().read(
+                    layers=layers or None,
+                    all_layers=params.get("all", ["0"])[0] in {"1", "true", "yes"},
+                    ref=params.get("ref", [""])[0],
+                    item_id=params.get("item_id", [""])[0],
+                    date_value=params.get("date", [""])[0],
+                    date_from=params.get("date_from", [""])[0],
+                    date_to=params.get("date_to", [""])[0],
+                    limit=int(params.get("limit", ["50"])[0] or 50),
+                    min_weight=int(params.get("min_weight", ["1"])[0] or 1),
+                    include_closed=params.get("include_closed", ["0"])[0] in {"1", "true", "yes"},
+                )
+            )
             return
         self.send_error(406, "Use POST /mcp for MCP requests")
 
@@ -505,91 +434,57 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
                     include_xiaoshu=bool(args.get("include_xiaoshu") or False),
                 )
             )
-        if name == "remember":
-            item = store.remember(
-                content=str(args["content"]),
-                layer=str(args.get("layer") or "xiazhi"),
-                title=str(args.get("title") or ""),
-                source=str(args.get("source") or "manual"),
-                weight=int(args.get("weight") or 5),
-                tags=list(args.get("tags") or []),
-                due=str(args.get("due") or ""),
-            )
-            return tool_text(json.dumps(item, ensure_ascii=False, indent=2))
-        if name == "update_item":
-            layer = str(args["layer"])
-            if layer not in {"rain", "xiazhi", "xiaoshu"}:
-                raise ValueError("update_item only supports rain/xiazhi/xiaoshu")
-            fields = ("title", "content", "weight", "status")
-            patch = {key: args[key] for key in fields if key in args}
-            if not patch:
-                raise ValueError("provide at least one of title/content/weight/status")
-            if "status" in patch and layer != "rain":
-                raise ValueError("status can only be updated on rain items")
-            result = store.update_item(layer, str(args["item_id"]), patch)
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "list_below_waterline":
-            result = store.list_below_waterline()
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "daily_review":
-            result = store.review_day(str(args["date"]), str(args["content"]))
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "rain":
-            item_id = str(args.get("item_id") or "")
-            status = str(args.get("status") or "")
-            if item_id and status:
-                result = store.update_rain(item_id, status)
-            else:
-                result = store.rain_items(include_closed=bool(args.get("include_closed") or False))
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
         if name == "search":
-            hits = store.search(str(args["query"]), limit=int(args.get("limit") or 8))
-            text = "\n\n".join(f"[{h.score}] {h.source}\n{h.text}" for h in hits) or "没有找到。"
-            return tool_text(text)
-        if name == "read_xiaoshu_by_date":
-            result = store.read_xiaoshu_by_date(str(args["query"]))
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "read_layer":
-            result = store.read_layer(
-                layer=str(args["layer"]),
-                limit=int(args.get("limit") or 50),
-                min_weight=int(args.get("min_weight") or 1),
+            result = store.search(
+                str(args["query"]),
+                layers=list(args.get("layers") or []) or None,
+                limit=int(args.get("limit") or 8),
                 date_from=str(args.get("date_from") or ""),
                 date_to=str(args.get("date_to") or ""),
+                min_weight=int(args.get("min_weight") or 1),
+                include_closed=bool(args.get("include_closed", True)),
+            )
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "edit":
+            optional = {
+                key: args[key]
+                for key in (
+                    "item_id",
+                    "content",
+                    "title",
+                    "source",
+                    "weight",
+                    "tags",
+                    "due",
+                    "status",
+                    "state",
+                    "ttl_hours",
+                    "expires_at",
+                )
+                if key in args
+            }
+            result = store.edit(
+                action=str(args["action"]),
+                layer=str(args["layer"]),
+                **optional,
+            )
+            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
+        if name == "read":
+            result = store.read(
+                layers=list(args.get("layers") or []) or None,
+                all_layers=bool(args.get("all") or False),
+                ref=str(args.get("ref") or ""),
+                item_id=str(args.get("item_id") or ""),
+                date_value=str(args.get("date") or ""),
+                date_from=str(args.get("date_from") or ""),
+                date_to=str(args.get("date_to") or ""),
+                limit=int(args.get("limit") or 50),
+                min_weight=int(args.get("min_weight") or 1),
                 include_closed=bool(args.get("include_closed") or False),
             )
             return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "search_structured":
-            result = store.search_structured(str(args["query"]), limit=int(args.get("limit") or 8))
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "propose_memory":
-            result = store.propose_memory(
-                content=str(args["content"]),
-                layer=str(args.get("layer") or "xiaoshu"),
-                title=str(args.get("title") or ""),
-                source=str(args.get("source") or "manual"),
-                weight=int(args.get("weight") or 5),
-                tags=list(args.get("tags") or []),
-                due=str(args.get("due") or ""),
-            )
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "list_proposals":
-            result = store.proposals(include_closed=bool(args.get("include_closed") or False))
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "commit_proposal":
-            result = store.commit_proposal(str(args["proposal_id"]), patch=dict(args.get("patch") or {}))
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "discard_proposal":
-            result = store.discard_proposal(str(args["proposal_id"]))
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "read_by_ref":
-            result = store.read_by_ref(str(args["ref"]), limit=int(args.get("limit") or 20))
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "search_clean":
-            result = store.search_clean(str(args["query"]), limit=int(args.get("limit") or 8))
-            return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
-        if name == "expiring":
-            result = store.expiring(window=int(args.get("window") or 7), limit=int(args.get("limit") or 3))
+        if name == "daily_review":
+            result = store.review_day(str(args["date"]), str(args["content"]))
             return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
         raise ValueError(f"unknown tool: {name}")
 
@@ -772,68 +667,34 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
         try:
             data = self.read_json_body()
             store = SummerStore()
-            if path == "/api/layer":
-                result = store.update_layer(str(data["layer"]), str(data.get("content") or ""))
+            if path == "/api/edit":
+                optional = {
+                    key: data[key]
+                    for key in (
+                        "item_id",
+                        "content",
+                        "title",
+                        "source",
+                        "weight",
+                        "tags",
+                        "due",
+                        "status",
+                        "state",
+                        "ttl_hours",
+                        "expires_at",
+                    )
+                    if key in data
+                }
+                result = store.edit(
+                    action=str(data["action"]),
+                    layer=str(data["layer"]),
+                    **optional,
+                )
                 self.send_json({"ok": True, "result": result})
-                return
-            if path == "/api/remember":
-                item = store.remember(
-                    content=str(data["content"]),
-                    layer=str(data.get("layer") or "xiazhi"),
-                    title=str(data.get("title") or ""),
-                    source=str(data.get("source") or "admin"),
-                    weight=int(data.get("weight") or 5),
-                    tags=list(data.get("tags") or []),
-                    due=str(data.get("due") or ""),
-                )
-                self.send_json({"ok": True, "item": item})
-                return
-            if path == "/api/proposal":
-                action = str(data.get("action") or "propose")
-                if action == "commit":
-                    result = store.commit_proposal(str(data["proposal_id"]), patch=dict(data.get("patch") or {}))
-                    self.send_json({"ok": True, "result": result})
-                    return
-                if action == "discard":
-                    result = store.discard_proposal(str(data["proposal_id"]))
-                    self.send_json({"ok": True, "result": result})
-                    return
-                item = store.propose_memory(
-                    content=str(data["content"]),
-                    layer=str(data.get("layer") or "xiaoshu"),
-                    title=str(data.get("title") or ""),
-                    source=str(data.get("source") or "api"),
-                    weight=int(data.get("weight") or 5),
-                    tags=list(data.get("tags") or []),
-                    due=str(data.get("due") or ""),
-                )
-                self.send_json({"ok": True, "proposal": item})
                 return
             if path == "/api/daily_review":
                 result = store.review_day(str(data["date"]), str(data["content"]))
                 self.send_json({"ok": True, "result": result})
-                return
-            if path == "/api/rain":
-                result = store.update_rain(str(data["item_id"]), str(data["status"]))
-                self.send_json({"ok": True, "result": result})
-                return
-            if path == "/api/item":
-                action = str(data.get("actionType") or data.get("item_action") or data.get("action") or "update")
-                layer = str(data["layer"])
-                item_id = str(data["id"])
-                if action == "delete":
-                    result = store.delete_item(layer, item_id)
-                else:
-                    result = store.update_item(layer, item_id, data.get("patch") or {})
-                self.send_json({"ok": True, "result": result})
-                return
-            if path == "/api/sea_file":
-                item = store.add_sea_file(
-                    title=str(data.get("title") or ""),
-                    filename=str(data.get("filename") or ""),
-                    content=str(data.get("content") or ""),
-                )
-                self.send_json({"ok": True, "item": item})
                 return
             self.send_error(404)
         except Exception as exc:
@@ -932,14 +793,12 @@ import json
 import math
 import re
 import uuid
-from dataclasses import dataclass
 from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE = ROOT.parent
 DATA_DIR = ROOT / "data"
 
 
@@ -949,15 +808,12 @@ LAYER_FILENAMES = {
     "mangzhong": "mangzhong.md",
 }
 
+DOCUMENT_LAYERS = tuple(LAYER_FILENAMES)
+ITEM_LAYERS = ("xiazhi", "xiaoshu", "rain", "ferry")
+ALL_LAYERS = DOCUMENT_LAYERS + ITEM_LAYERS + ("sea",)
+SEARCHABLE_LAYERS = DOCUMENT_LAYERS + ITEM_LAYERS
 WEIGHTED_LAYERS = ("xiazhi", "xiaoshu", "rain")
 WATERLINE_WEIGHT = 6
-
-
-@dataclass
-class SearchHit:
-    source: str
-    score: int
-    text: str
 
 
 def cst_today() -> str:
@@ -1116,7 +972,6 @@ class SummerStore:
             "rain": read_json(self.data_dir / "rain.json", []),
             "xiaoshu_recent": self.xiaoshu_recent_days(days=7),
             "xiaoshu_tail": self.xiaoshu_items(limit=200),
-            "proposals": self.proposals(include_closed=False),
         }
 
     def xiazhi_items(self, limit: int = 5, min_weight: int = 6) -> list[dict[str, Any]]:
@@ -1159,30 +1014,6 @@ class SummerStore:
             return (0 if due_date else 1, due_date or date.max, str(item.get("title") or ""))
 
         return sorted(filtered, key=sort_key)
-
-    def list_below_waterline(self) -> dict[str, Any]:
-        sources = {
-            "xiazhi": read_json(self.data_dir / "xiazhi.json", []),
-            "xiaoshu": load_jsonl(self.data_dir / "xiaoshu.jsonl"),
-            "rain": read_json(self.data_dir / "rain.json", []),
-        }
-        items: list[dict[str, Any]] = []
-        by_layer: dict[str, int] = {}
-        for layer in WEIGHTED_LAYERS:
-            below = []
-            for item in sources[layer]:
-                weight = self._item_weight(item)
-                if weight < WATERLINE_WEIGHT:
-                    below.append({**item, "layer": layer, "weight": weight})
-            by_layer[layer] = len(below)
-            items.extend(below)
-        return {
-            "waterline": WATERLINE_WEIGHT,
-            "count": len(items),
-            "by_layer": by_layer,
-            "items": items,
-            "note": "weight < 6 的条目不会被视为稳定核心；review 后可用 update_item 提权。",
-        }
 
     def layer_stats(self) -> dict[str, Any]:
         xiazhi = read_json(self.data_dir / "xiazhi.json", [])
@@ -1265,7 +1096,7 @@ class SummerStore:
         # history, but sink below the active 24-hour window.
         selected.sort(key=lambda entry: entry[0])
         items = [item for _, item in selected]
-        return items[: max(1, min(50, int(limit or 3)))]
+        return items[: max(1, min(10_000, int(limit or 3)))]
 
     def add_ferry(self, content: str, title: str = "", source: str = "manual", ttl_hours: int = 24) -> dict[str, Any]:
         content = content.strip()
@@ -1310,136 +1141,152 @@ class SummerStore:
                 break
         return result
 
-    def xiaoshu_expiring_entries(self, window: int = 7, limit: int = 3) -> list[dict[str, Any]]:
-        window_items = self.xiaoshu_recent_entries(limit=max(1, int(window or 7)))
-        count = max(1, min(20, int(limit or 3)))
-        expiring = list(reversed(window_items))[:count]
-        return expiring
-
-    def proposals(self, include_closed: bool = False) -> list[dict[str, Any]]:
-        items = read_json(self.data_dir / "proposals.json", [])
-        if include_closed:
-            return items
-        return [item for item in items if item.get("status") == "pending"]
-
-    def propose_memory(
-        self,
-        content: str,
-        layer: str = "xiaoshu",
-        title: str = "",
-        source: str = "manual",
-        weight: int = 5,
-        tags: list[str] | None = None,
-        due: str = "",
-    ) -> dict[str, Any]:
-        if layer not in {"xiazhi", "xiaoshu", "rain"}:
-            raise ValueError(f"unknown proposal layer: {layer}")
-        content = content.strip()
-        if not content:
-            raise ValueError("proposal content cannot be empty")
-        now = cst_today()
-        item = {
-            "id": self._new_item_id("proposal", now, title, content),
-            "date": now,
-            "status": "pending",
-            "layer": layer,
-            "title": title.strip() or content[:30],
-            "content": content,
-            "source": source,
-            "weight": max(1, min(10, int(weight or 5))),
-            "due": due.strip(),
-            "tags": list(tags or []),
-        }
-        items = read_json(self.data_dir / "proposals.json", [])
-        items.append(item)
-        write_json(self.data_dir / "proposals.json", items)
-        return item
-
-    def commit_proposal(self, proposal_id: str, patch: dict[str, Any] | None = None) -> dict[str, Any]:
-        path = self.data_dir / "proposals.json"
-        proposals = read_json(path, [])
-        patch = patch or {}
-        for proposal in proposals:
-            if proposal.get("id") != proposal_id:
-                continue
-            if proposal.get("status") != "pending":
-                raise ValueError(f"proposal is not pending: {proposal_id}")
-            merged = {**proposal, **{k: v for k, v in patch.items() if k in {"layer", "title", "content", "weight", "tags", "due"}}}
-            item = self.remember(
-                content=str(merged.get("content") or ""),
-                layer=str(merged.get("layer") or "xiaoshu"),
-                title=str(merged.get("title") or ""),
-                source=f"proposal:{proposal_id}",
-                weight=int(merged.get("weight") or 5),
-                tags=list(merged.get("tags") or []),
-                due=str(merged.get("due") or ""),
-            )
-            proposal.update(merged)
-            proposal["status"] = "committed"
-            proposal["committed_date"] = cst_today()
-            proposal["committed_item_id"] = item.get("id")
-            write_json(path, proposals)
-            return {"proposal": proposal, "item": item}
-        raise KeyError(proposal_id)
-
-    def discard_proposal(self, proposal_id: str) -> dict[str, Any]:
-        path = self.data_dir / "proposals.json"
-        proposals = read_json(path, [])
-        for proposal in proposals:
-            if proposal.get("id") == proposal_id:
-                proposal["status"] = "discarded"
-                proposal["discarded_date"] = cst_today()
-                write_json(path, proposals)
-                return proposal
-        raise KeyError(proposal_id)
-
-    def read_xiaoshu_by_date(self, query: str) -> dict[str, Any]:
-        dates = parse_date_mentions(query)
-        rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
-        hits = [row for row in rows if str(row.get("date") or "") in dates]
-        return {"dates": dates, "items": hits, "count": len(hits)}
-
-    def read_layer(
+    def _read_one_layer(
         self,
         layer: str,
         limit: int = 50,
         min_weight: int = 1,
+        item_id: str = "",
+        exact_date: str = "",
         date_from: str = "",
         date_to: str = "",
         include_closed: bool = False,
+        fragment_titles: set[str] | None = None,
     ) -> dict[str, Any]:
-        limit = max(1, min(200, int(limit or 50)))
+        limit = max(1, min(10_000, int(limit or 50)))
 
         def in_range(item: dict[str, Any]) -> bool:
             item_date = str(item.get("date") or "")
+            if exact_date and item_date != exact_date:
+                return False
             if date_from and item_date and item_date < date_from:
                 return False
             if date_to and item_date and item_date > date_to:
                 return False
+            if item_id and str(item.get("id") or "") != item_id:
+                return False
+            if fragment_titles and str(item.get("title") or "").strip() not in fragment_titles:
+                return False
             return True
 
         if layer in LAYER_FILENAMES:
+            if item_id or exact_date or date_from or date_to or fragment_titles:
+                return {"layer": layer, "type": "document", "content": "", "count": 0}
             return {"layer": layer, "type": "document", "content": self.layer_text(layer), "count": 1}
         if layer == "xiazhi":
             items = [
                 item for item in read_json(self.data_dir / "xiazhi.json", [])
-                if int(item.get("weight") or 5) >= int(min_weight or 1) and in_range(item)
+                if self._item_weight(item) >= int(min_weight or 1) and in_range(item)
             ]
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
         if layer == "xiaoshu":
-            items = [item for item in load_jsonl(self.data_dir / "xiaoshu.jsonl") if in_range(item)]
+            items = [
+                item for item in load_jsonl(self.data_dir / "xiaoshu.jsonl")
+                if self._item_weight(item) >= int(min_weight or 1) and in_range(item)
+            ]
             items = sorted(items, key=lambda item: str(item.get("date") or ""), reverse=True)
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
         if layer == "rain":
-            items = self.rain_items(include_closed=include_closed)
+            items = [
+                item for item in self.rain_items(include_closed=include_closed)
+                if self._item_weight(item) >= int(min_weight or 1) and in_range(item)
+            ]
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
         if layer == "ferry":
-            items = self.ferry_items(include_expired=include_closed, limit=limit)
+            items = [
+                item for item in self.ferry_items(include_expired=include_closed, limit=limit)
+                if in_range(item)
+            ]
             return {"layer": layer, "type": "items", "items": items[:limit], "count": len(items)}
         if layer == "sea":
-            items = self.sea_files()
+            items = [item for item in self.sea_files() if in_range(item)]
             return {"layer": "sea", "type": "items", "items": items, "count": len(items)}
         raise ValueError(f"unknown layer: {layer}")
+
+    def read(
+        self,
+        layers: list[str] | None = None,
+        all_layers: bool = False,
+        ref: str = "",
+        item_id: str = "",
+        date_value: str = "",
+        date_from: str = "",
+        date_to: str = "",
+        limit: int = 50,
+        min_weight: int = 1,
+        include_closed: bool = False,
+    ) -> dict[str, Any]:
+        selected = list(layers or [])
+        fragment_titles: set[str] | None = None
+        cleaned: dict[str, Any] | None = None
+
+        if ref:
+            cleaned = self.clean_search_query(ref)
+            if cleaned.get("kind") == "xiaoshu_fragment":
+                selected = selected or ["xiaoshu"]
+                fragment_titles = {f"小暑碎片 {num}" for num in cleaned.get("fragments", [])}
+            elif cleaned.get("kind") == "date":
+                selected = selected or ["xiaoshu"]
+                mentioned = list(cleaned.get("dates") or [])
+                if mentioned and not date_value:
+                    date_value = str(mentioned[0])
+            else:
+                aliases = {
+                    "立夏": "lixia", "lixia": "lixia",
+                    "小满": "xiaoman", "xiaoman": "xiaoman",
+                    "芒种": "mangzhong", "mangzhong": "mangzhong",
+                    "夏至": "xiazhi", "xiazhi": "xiazhi",
+                    "小暑": "xiaoshu", "xiaoshu": "xiaoshu",
+                    "rain": "rain",
+                    "渡口": "ferry", "ferry": "ferry",
+                    "sea": "sea",
+                }
+                if not selected:
+                    for alias, layer in aliases.items():
+                        if alias in ref:
+                            selected = [layer]
+                            break
+                if not item_id and not selected:
+                    item_id = ref
+
+        full_store = all_layers or (
+            not selected
+            and not ref
+            and not item_id
+            and not date_value
+            and not date_from
+            and not date_to
+        )
+        if all_layers or not selected:
+            selected = list(ALL_LAYERS)
+        selected = list(dict.fromkeys(str(layer) for layer in selected))
+        unknown = [layer for layer in selected if layer not in ALL_LAYERS]
+        if unknown:
+            raise ValueError(f"unknown layer(s): {', '.join(unknown)}")
+
+        results = [
+            self._read_one_layer(
+                layer,
+                limit=10_000 if full_store else limit,
+                min_weight=min_weight,
+                item_id=item_id,
+                exact_date=date_value,
+                date_from=date_from,
+                date_to=date_to,
+                include_closed=include_closed or full_store or bool(item_id),
+                fragment_titles=fragment_titles,
+            )
+            for layer in selected
+        ]
+        response: dict[str, Any] = {
+            "layers": selected,
+            "results": results,
+            "count": sum(int(result.get("count") or 0) for result in results),
+        }
+        if ref:
+            response["ref"] = ref
+            response["cleaned"] = cleaned
+        return response
 
     def xiaoshu_recent_days(self, days: int = 7) -> list[dict[str, Any]]:
         rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
@@ -1520,11 +1367,12 @@ class SummerStore:
             parts.append(str(item.get("content") or "").strip())
 
         if include_xiaoshu or query:
-            hits = self.search(query, limit=5) if query else []
+            hits = self.search(query, layers=["xiaoshu"], limit=5).get("results", []) if query else []
             parts += ["", "## 小暑：按需补充检索"]
             if hits:
                 for hit in hits:
-                    parts.append(f"- {hit.source}：{hit.text[:220]}")
+                    label = str(hit.get("title") or hit.get("date") or "小暑")
+                    parts.append(f"- {label}：{str(hit.get('content') or '')[:220]}")
             elif include_xiaoshu:
                 for item in self.xiaoshu_items():
                     parts.append(f"- {item.get('date', '')}：{item.get('content', '')}")
@@ -1537,16 +1385,7 @@ class SummerStore:
         ]
         return "\n".join(parts).strip()
 
-    def expiring(self, window: int = 7, limit: int = 3) -> dict[str, Any]:
-        items = self.xiaoshu_expiring_entries(window=window, limit=limit)
-        return {
-            "window": max(1, int(window or 7)),
-            "items": items,
-            "count": len(items),
-            "note": "这些是当前小暑 wake 窗口里最靠后的条目，适合翻看后决定是否提炼进夏至。",
-        }
-
-    def remember(
+    def _add_item(
         self,
         content: str,
         layer: str = "xiazhi",
@@ -1555,7 +1394,11 @@ class SummerStore:
         weight: int = 5,
         tags: list[str] | None = None,
         due: str = "",
+        ttl_hours: int = 24,
     ) -> dict[str, Any]:
+        content = content.strip()
+        if not content:
+            raise ValueError(f"{layer} content cannot be empty")
         now = cst_today()
         tags = tags or []
         item_id = self._new_item_id(layer, now, title, content)
@@ -1604,25 +1447,10 @@ class SummerStore:
             write_json(self.data_dir / "rain.json", items)
             return item
         if layer == "ferry":
-            return self.add_ferry(content=content, title=title, source=source, ttl_hours=24)
+            return self.add_ferry(content=content, title=title, source=source, ttl_hours=ttl_hours)
         raise ValueError(f"unknown layer: {layer}")
 
-    def add_sea_file(self, title: str, content: str, filename: str = "") -> dict[str, Any]:
-        now = cst_today()
-        item = {
-            "id": self._new_item_id("sea-file", now, filename or title, content),
-            "date": now,
-            "title": title or filename or content[:30],
-            "filename": filename,
-            "content": content,
-            "source": "upload",
-        }
-        items = self.sea_files()
-        items.append(item)
-        write_json(self.data_dir / "sea_files.json", items)
-        return item
-
-    def update_item(self, layer: str, item_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+    def _update_entry(self, layer: str, item_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         allowed = {"title", "content", "weight", "tags", "status", "due", "state"}
         clean = {k: v for k, v in patch.items() if k in allowed}
         if layer == "xiazhi":
@@ -1649,6 +1477,11 @@ class SummerStore:
             for item in items:
                 if item.get("id") == item_id:
                     item.update({k: v for k, v in patch.items() if k in {"title", "content", "expires_at"}})
+                    if "ttl_hours" in patch:
+                        ttl = max(1, min(168, int(patch["ttl_hours"] or 24)))
+                        item["ttl_hours"] = ttl
+                        now_dt = datetime.now(timezone(timedelta(hours=8)))
+                        item["expires_at"] = (now_dt + timedelta(hours=ttl)).isoformat()
                     write_json(path, items)
                     return item
         if layer == "xiaoshu":
@@ -1660,17 +1493,9 @@ class SummerStore:
                     item["weight"] = self._item_weight(item)
                     write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in items) + "\n")
                     return item
-        if layer == "sea_file":
-            path = self.data_dir / "sea_files.json"
-            items = self.sea_files()
-            for item in items:
-                if item.get("id") == item_id:
-                    item.update({k: v for k, v in patch.items() if k in {"title", "content", "filename"}})
-                    write_json(path, items)
-                    return item
         raise KeyError(item_id)
 
-    def delete_item(self, layer: str, item_id: str) -> dict[str, Any]:
+    def _delete_entry(self, layer: str, item_id: str) -> dict[str, Any]:
         if layer == "xiazhi":
             path = self.data_dir / "xiazhi.json"
             items = read_json(path, [])
@@ -1703,15 +1528,83 @@ class SummerStore:
                 raise KeyError(item_id)
             write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in kept) + ("\n" if kept else ""))
             return {"deleted": item_id}
-        if layer == "sea_file":
-            path = self.data_dir / "sea_files.json"
-            items = self.sea_files()
-            kept, deleted = self._delete_first_by_id(items, item_id)
-            if not deleted:
-                raise KeyError(item_id)
-            write_json(path, kept)
-            return {"deleted": item_id}
         raise KeyError(item_id)
+
+    def edit(
+        self,
+        action: str,
+        layer: str,
+        item_id: str = "",
+        content: str | None = None,
+        title: str | None = None,
+        source: str = "manual",
+        weight: int | None = None,
+        tags: list[str] | None = None,
+        due: str | None = None,
+        status: str | None = None,
+        state: str | None = None,
+        ttl_hours: int | None = None,
+        expires_at: str | None = None,
+    ) -> dict[str, Any]:
+        action = action.strip().lower()
+        layer = layer.strip().lower()
+        if action not in {"add", "update", "delete"}:
+            raise ValueError("action must be add, update, or delete")
+        if layer not in ALL_LAYERS:
+            raise ValueError(f"unknown layer: {layer}")
+        if layer == "sea":
+            raise ValueError("sea is read-only and cannot be edited")
+
+        if layer in DOCUMENT_LAYERS:
+            if action == "delete":
+                raise ValueError(f"{layer} is a document layer and cannot be deleted")
+            if content is None or not content.strip():
+                raise ValueError(f"{layer} content cannot be empty")
+            if action == "add":
+                current = self.layer_text(layer).rstrip()
+                merged = f"{current}\n\n{content.strip()}" if current else content.strip()
+                result = self.update_layer(layer, merged)
+            else:
+                result = self.update_layer(layer, content)
+            return {"action": action, "layer": layer, "result": result}
+
+        if action == "add":
+            result = self._add_item(
+                content=str(content or ""),
+                layer=layer,
+                title=str(title or ""),
+                source=source,
+                weight=int(weight if weight is not None else 5),
+                tags=list(tags or []),
+                due=str(due or ""),
+                ttl_hours=int(ttl_hours if ttl_hours is not None else 24),
+            )
+            return {"action": action, "layer": layer, "result": result}
+
+        if not item_id.strip():
+            raise ValueError(f"item_id is required to {action} {layer}")
+        if action == "delete":
+            result = self._delete_entry(layer, item_id)
+            return {"action": action, "layer": layer, "result": result}
+
+        patch: dict[str, Any] = {}
+        for key, value in {
+            "title": title,
+            "content": content,
+            "weight": weight,
+            "tags": tags,
+            "due": due,
+            "status": status,
+            "state": state,
+            "ttl_hours": ttl_hours,
+            "expires_at": expires_at,
+        }.items():
+            if value is not None:
+                patch[key] = value
+        if not patch:
+            raise ValueError("provide at least one field to update")
+        result = self._update_entry(layer, item_id, patch)
+        return {"action": action, "layer": layer, "result": result}
 
     def review_day(self, day: str, content: str) -> dict[str, Any]:
         item = {
@@ -1725,45 +1618,56 @@ class SummerStore:
         append_jsonl(self.data_dir / "xiaoshu.jsonl", item)
         return item
 
-    def update_rain(self, item_id: str, status: str) -> dict[str, Any]:
-        items = read_json(self.data_dir / "rain.json", [])
-        for item in items:
-            if item.get("id") == item_id:
-                item["status"] = status
-                write_json(self.data_dir / "rain.json", items)
-                return item
-        raise KeyError(item_id)
-
-    def search(self, query: str, limit: int = 8) -> list[SearchHit]:
-        terms = normalize_query(query)
-        if not terms:
-            return []
-        hits: list[SearchHit] = []
-        paths = [
-            path
-            for path in list(self.data_dir.glob("*.md")) + list(self.data_dir.glob("*.json")) + list(self.data_dir.glob("*.jsonl"))
-            if path.name not in {"claude_quotes.md", "xiaoshu_originals.md", "sea_files.json"}
-        ]
-        for path in paths:
-            text = read_text(path)
-            score = score_text(text, terms)
-            if score <= 0:
-                continue
-            hits.append(SearchHit(source=str(path.relative_to(WORKSPACE)), score=score, text=self._snippet(text, terms)))
-        return sorted(hits, key=lambda h: h.score, reverse=True)[:limit]
-
-    def search_structured(self, query: str, limit: int = 8) -> dict[str, Any]:
-        terms = normalize_query(query)
-        dates = parse_date_mentions(query)
-        compact_query = compact_text(query)
+    def search(
+        self,
+        query: str,
+        layers: list[str] | None = None,
+        limit: int = 8,
+        date_from: str = "",
+        date_to: str = "",
+        min_weight: int = 1,
+        include_closed: bool = True,
+    ) -> dict[str, Any]:
+        cleaned = self.clean_search_query(query)
+        effective_query = str(cleaned.get("query") or query)
+        terms = normalize_query(effective_query)
+        dates = list(cleaned.get("dates") or parse_date_mentions(query))
+        compact_query = compact_text(effective_query)
         chinese_query = re.sub(r"[^\u4e00-\u9fff]", "", query)
         weak_match_threshold = min(5, max(2, len(chinese_query) // 4)) if len(chinese_query) >= 8 else 1
+        requested = list(layers or SEARCHABLE_LAYERS)
+        unknown = [layer for layer in requested if layer not in ALL_LAYERS]
+        if unknown:
+            raise ValueError(f"unknown layer(s): {', '.join(unknown)}")
+        selected = list(dict.fromkeys(layer for layer in requested if layer in SEARCHABLE_LAYERS))
+        excluded = [layer for layer in requested if layer == "sea"]
         if not terms and not dates:
-            return {"query": query, "results": [], "count": 0}
+            return {
+                "query": query,
+                "cleaned": cleaned,
+                "layers": selected,
+                "excluded_layers": excluded,
+                "results": [],
+                "count": 0,
+            }
 
         results: list[dict[str, Any]] = []
 
-        def add(layer: str, item: dict[str, Any], source: str) -> None:
+        def in_range(item: dict[str, Any]) -> bool:
+            item_date = str(item.get("date") or "")
+            if date_from and item_date and item_date < date_from:
+                return False
+            if date_to and item_date and item_date > date_to:
+                return False
+            return True
+
+        def add(layer: str, item: dict[str, Any]) -> None:
+            if layer not in selected or not in_range(item):
+                return
+            if layer in WEIGHTED_LAYERS and self._item_weight(item) < int(min_weight or 1):
+                return
+            if layer == "rain" and not include_closed and item.get("status") == "closed":
+                return
             title = str(item.get("title") or "")
             content = str(item.get("content") or "")
             item_date = str(item.get("date") or "")
@@ -1781,7 +1685,6 @@ class SummerStore:
                 return
             results.append({
                 "layer": layer,
-                "source": source,
                 "score": score,
                 "id": item.get("id"),
                 "date": item_date,
@@ -1789,13 +1692,14 @@ class SummerStore:
                 "content": content,
             })
 
-        for layer, filename in LAYER_FILENAMES.items():
+        for layer in LAYER_FILENAMES:
+            if layer not in selected:
+                continue
             content = self.layer_text(layer)
             score = score_text(content, terms)
             if score >= weak_match_threshold:
                 results.append({
                     "layer": layer,
-                    "source": filename,
                     "score": score,
                     "date": "",
                     "title": layer,
@@ -1803,17 +1707,25 @@ class SummerStore:
                 })
 
         for item in read_json(self.data_dir / "xiazhi.json", []):
-            add("xiazhi", item, "xiazhi.json")
+            add("xiazhi", item)
         for item in load_jsonl(self.data_dir / "xiaoshu.jsonl"):
-            add("xiaoshu", item, "xiaoshu.jsonl")
+            add("xiaoshu", item)
         for item in read_json(self.data_dir / "rain.json", []):
-            add("rain", item, "rain.json")
+            add("rain", item)
         for item in read_json(self.data_dir / "ferry.json", []):
-            add("ferry", item, "ferry.json")
+            add("ferry", item)
 
         results.sort(key=lambda item: (int(item.get("score") or 0), str(item.get("date") or "")), reverse=True)
         limited = results[: max(1, min(50, int(limit or 8)))]
-        return {"query": query, "dates": dates, "results": limited, "count": len(results)}
+        return {
+            "query": query,
+            "cleaned": cleaned,
+            "layers": selected,
+            "excluded_layers": excluded,
+            "dates": dates,
+            "results": limited,
+            "count": len(results),
+        }
 
     def clean_search_query(self, query: str) -> dict[str, Any]:
         text = query.strip()
@@ -1841,51 +1753,6 @@ class SummerStore:
         compact = re.sub(r"[？?！!。~～]+", " ", compact).strip()
         label = compact[:28] + ("…" if len(compact) > 28 else "")
         return {"query": compact or text, "label": label or text[:28], "kind": "text"}
-
-    def read_by_ref(self, ref: str, limit: int = 20) -> dict[str, Any]:
-        cleaned = self.clean_search_query(ref)
-        rows = load_jsonl(self.data_dir / "xiaoshu.jsonl")
-
-        if cleaned.get("kind") == "xiaoshu_fragment":
-            wanted = {f"小暑碎片 {num}" for num in cleaned.get("fragments", [])}
-            items = [row for row in rows if str(row.get("title") or "").strip() in wanted]
-            return {"ref": ref, "cleaned": cleaned, "layer": "xiaoshu", "items": items, "count": len(items)}
-
-        if cleaned.get("kind") == "date":
-            result = self.read_xiaoshu_by_date(ref)
-            result["ref"] = ref
-            result["cleaned"] = cleaned
-            result["layer"] = "xiaoshu"
-            return result
-
-        layer_aliases = {
-            "立夏": "lixia", "lixia": "lixia",
-            "小满": "xiaoman", "xiaoman": "xiaoman",
-            "芒种": "mangzhong", "mangzhong": "mangzhong",
-            "夏至": "xiazhi", "xiazhi": "xiazhi",
-            "小暑": "xiaoshu", "xiaoshu": "xiaoshu",
-            "rain": "rain",
-            "渡口": "ferry", "ferry": "ferry",
-        }
-        for key, layer in layer_aliases.items():
-            if key in ref:
-                result = self.read_layer(layer, limit=limit, min_weight=1, include_closed=True)
-                result["ref"] = ref
-                result["cleaned"] = cleaned
-                return result
-
-        result = self.search_structured(str(cleaned.get("query") or ref), limit=limit)
-        result["ref"] = ref
-        result["cleaned"] = cleaned
-        return result
-
-    def search_clean(self, query: str, limit: int = 8) -> dict[str, Any]:
-        cleaned = self.clean_search_query(query)
-        if cleaned.get("kind") in {"xiaoshu_fragment", "date"}:
-            return self.read_by_ref(query, limit=limit)
-        result = self.search_structured(str(cleaned.get("query") or query), limit=limit)
-        result["cleaned"] = cleaned
-        return result
 
     @staticmethod
     def _snippet(text: str, terms: list[str]) -> str:
