@@ -3,6 +3,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
+from io import BytesIO
 from pathlib import Path
 
 from src.store import ALL_LAYERS, SummerStore
@@ -46,6 +48,42 @@ class SeaAndSunnyRemovalTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "sea is read-only"):
                     self.store.edit(action, "sea", item_id="sea-1", content="blocked")
         self.assertFalse((self.data_dir / "sea_files.json").exists())
+
+    def test_docx_upload_appends_metadata_and_preserves_original(self) -> None:
+        document_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>第一段</w:t></w:r></w:p>
+    <w:p><w:r><w:t>second</w:t><w:tab/><w:t>line</w:t></w:r></w:p>
+  </w:body>
+</w:document>"""
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("word/document.xml", document_xml)
+        original = buffer.getvalue()
+
+        item = self.store.add_sea_file(
+            filename="../../赠礼.docx",
+            data=original,
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+
+        self.assertEqual("赠礼.docx", item["filename"])
+        self.assertEqual("赠礼", item["title"])
+        self.assertEqual("第一段\nsecond\tline", item["content"])
+        self.assertEqual(len(original), item["size"])
+        self.assertEqual(original, (self.data_dir / item["stored_file"]).read_bytes())
+        self.assertEqual([item], self.store.sea_files())
+        self.assertEqual([item], self.store.snapshot()["sea_files"])
+
+    def test_text_upload_is_append_only_and_unsupported_types_are_rejected(self) -> None:
+        first = self.store.add_sea_file("one.txt", "你好".encode("utf-8"))
+        second = self.store.add_sea_file("two.md", b"second")
+
+        self.assertEqual([first, second], self.store.sea_files())
+        with self.assertRaisesRegex(ValueError, "unsupported sea file type"):
+            self.store.add_sea_file("bad.pdf", b"not a pdf")
+        self.assertEqual([first, second], self.store.sea_files())
 
     def test_review_day_writes_only_xiaoshu(self) -> None:
         item = self.store.review_day("2026-07-16", "review body")

@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .store import DATA_DIR, SummerStore, read_json, write_json
+from .store import DATA_DIR, MAX_SEA_FILE_BYTES, SummerStore, read_json, write_json
 
 
 PROTOCOL_VERSION = "2025-03-26"
@@ -21,6 +21,7 @@ STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 OAUTH_SCOPE = "summer"
 OAUTH_CODE_TTL_SECONDS = 600
 OAUTH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30
+MAX_SEA_UPLOAD_BODY_BYTES = 14 * 1024 * 1024
 
 
 def oauth_client_id() -> str:
@@ -594,12 +595,29 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
                 result = store.review_day(str(data["date"]), str(data["content"]))
                 self.send_json({"ok": True, "result": result})
                 return
+            if path == "/api/sea_file":
+                encoded = str(data.get("data_base64") or "")
+                if not encoded:
+                    raise ValueError("data_base64 is required")
+                raw = base64.b64decode(encoded, validate=True)
+                if len(raw) > MAX_SEA_FILE_BYTES:
+                    raise ValueError("sea file is larger than 10 MB")
+                result = store.add_sea_file(
+                    filename=str(data.get("filename") or ""),
+                    data=raw,
+                    title=str(data.get("title") or ""),
+                    content_type=str(data.get("content_type") or ""),
+                )
+                self.send_json({"ok": True, "result": result})
+                return
             self.send_error(404)
         except Exception as exc:
             self.send_json({"ok": False, "error": str(exc)}, status=400)
 
     def read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or "0")
+        if length > MAX_SEA_UPLOAD_BODY_BYTES:
+            raise ValueError("request body is too large")
         raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8") or "{}")
 

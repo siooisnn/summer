@@ -115,7 +115,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .store import DATA_DIR, SummerStore, read_json, write_json
+from .store import DATA_DIR, MAX_SEA_FILE_BYTES, SummerStore, read_json, write_json
 
 
 PROTOCOL_VERSION = "2025-03-26"
@@ -123,6 +123,7 @@ STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
 OAUTH_SCOPE = "summer"
 OAUTH_CODE_TTL_SECONDS = 600
 OAUTH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30
+MAX_SEA_UPLOAD_BODY_BYTES = 14 * 1024 * 1024
 
 
 def oauth_client_id() -> str:
@@ -696,12 +697,29 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
                 result = store.review_day(str(data["date"]), str(data["content"]))
                 self.send_json({"ok": True, "result": result})
                 return
+            if path == "/api/sea_file":
+                encoded = str(data.get("data_base64") or "")
+                if not encoded:
+                    raise ValueError("data_base64 is required")
+                raw = base64.b64decode(encoded, validate=True)
+                if len(raw) > MAX_SEA_FILE_BYTES:
+                    raise ValueError("sea file is larger than 10 MB")
+                result = store.add_sea_file(
+                    filename=str(data.get("filename") or ""),
+                    data=raw,
+                    title=str(data.get("title") or ""),
+                    content_type=str(data.get("content_type") or ""),
+                )
+                self.send_json({"ok": True, "result": result})
+                return
             self.send_error(404)
         except Exception as exc:
             self.send_json({"ok": False, "error": str(exc)}, status=400)
 
     def read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or "0")
+        if length > MAX_SEA_UPLOAD_BODY_BYTES:
+            raise ValueError("request body is too large")
         raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8") or "{}")
 
@@ -793,9 +811,12 @@ import json
 import math
 import re
 import uuid
+import zipfile
 from datetime import date, datetime, timezone, timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -814,6 +835,9 @@ ALL_LAYERS = DOCUMENT_LAYERS + ITEM_LAYERS + ("sea",)
 SEARCHABLE_LAYERS = DOCUMENT_LAYERS + ITEM_LAYERS
 WEIGHTED_LAYERS = ("xiazhi", "xiaoshu", "rain")
 WATERLINE_WEIGHT = 6
+SEA_UPLOAD_EXTENSIONS = {".txt", ".md", ".json", ".csv", ".docx"}
+MAX_SEA_FILE_BYTES = 10 * 1024 * 1024
+WORDPROCESSINGML_NAMESPACE = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 
 def cst_today() -> str:
@@ -1001,6 +1025,97 @@ class SummerStore:
 
     def sea_files(self) -> list[dict[str, Any]]:
         return read_json(self.data_dir / "sea_files.json", [])
+
+    @staticmethod
+    def _safe_upload_name(filename: str) -> str:
+        name = Path(str(filename or "").replace("\\", "/")).name.strip()
+        name = re.sub(r"[\x00-\x1f<>:\"/\\|?*]+", "_", name).strip(" .")
+        if not name:
+            raise ValueError("filename is required")
+        return name[:180]
+
+    @staticmethod
+    def _decode_text_upload(data: bytes) -> str:
+        for encoding in ("utf-8-sig", "utf-8", "gb18030"):
+            try:
+                return data.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+        raise ValueError("text file must use UTF-8 or GB18030 encoding")
+
+    @staticmethod
+    def _extract_docx_text(data: bytes) -> str:
+        try:
+            with zipfile.ZipFile(BytesIO(data)) as archive:
+                xml = archive.read("word/document.xml")
+        except (zipfile.BadZipFile, KeyError) as exc:
+            raise ValueError("invalid DOCX file") from exc
+
+        try:
+            root = ElementTree.fromstring(xml)
+        except ElementTree.ParseError as exc:
+            raise ValueError("invalid DOCX document XML") from exc
+
+        namespace = f"{{{WORDPROCESSINGML_NAMESPACE}}}"
+        paragraphs: list[str] = []
+        for paragraph in root.iter(f"{namespace}p"):
+            parts: list[str] = []
+            for node in paragraph.iter():
+                if node.tag == f"{namespace}t" and node.text:
+                    parts.append(node.text)
+                elif node.tag == f"{namespace}tab":
+                    parts.append("\t")
+                elif node.tag in {f"{namespace}br", f"{namespace}cr"}:
+                    parts.append("\n")
+            text = "".join(parts).strip()
+            if text:
+                paragraphs.append(text)
+        return "\n".join(paragraphs)
+
+    def add_sea_file(
+        self,
+        filename: str,
+        data: bytes,
+        title: str = "",
+        content_type: str = "",
+    ) -> dict[str, Any]:
+        """Append one original file to sea; existing entries are never changed."""
+        safe_name = self._safe_upload_name(filename)
+        extension = Path(safe_name).suffix.lower()
+        if extension not in SEA_UPLOAD_EXTENSIONS:
+            supported = ", ".join(sorted(SEA_UPLOAD_EXTENSIONS))
+            raise ValueError(f"unsupported sea file type; allowed: {supported}")
+        if len(data) > MAX_SEA_FILE_BYTES:
+            raise ValueError("sea file is larger than 10 MB")
+
+        if extension == ".docx":
+            content = self._extract_docx_text(data)
+        else:
+            content = self._decode_text_upload(data)
+
+        now = cst_today()
+        clean_title = str(title or "").strip() or Path(safe_name).stem
+        item_id = self._new_item_id("sea-file", now, safe_name, content)
+        stored_name = f"{item_id}-{safe_name}"
+        upload_dir = self.data_dir / "sea_uploads"
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        (upload_dir / stored_name).write_bytes(data)
+
+        item = {
+            "id": item_id,
+            "date": now,
+            "title": clean_title,
+            "filename": safe_name,
+            "content": content,
+            "content_type": str(content_type or ""),
+            "size": len(data),
+            "stored_file": f"sea_uploads/{stored_name}",
+            "source": "upload",
+        }
+        items = self.sea_files()
+        items.append(item)
+        write_json(self.data_dir / "sea_files.json", items)
+        return item
 
     def rain_items(self, include_closed: bool = False) -> list[dict[str, Any]]:
         items = read_json(self.data_dir / "rain.json", [])
