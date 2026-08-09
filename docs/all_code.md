@@ -199,7 +199,7 @@ TOOLS = [
     },
     {
         "name": "edit",
-        "description": "Add, update, or delete summer content. Document layers lixia/xiaoman/mangzhong support add (append) and update (replace), but never delete. Item layers xiazhi/xiaoshu/rain/ferry support add/update/delete by item_id. sea is strictly read-only.",
+        "description": "Add, update, or delete summer content. Document layers lixia/xiaoman/mangzhong support add (append) and update (replace), but never delete; give mangzhong additions a concise title so each one becomes a visible section. Item layers xiazhi/xiaoshu/rain/ferry support add/update/delete by item_id. sea is strictly read-only.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1677,7 +1677,11 @@ class SummerStore:
                 raise ValueError(f"{layer} content cannot be empty")
             if action == "add":
                 current = self.layer_text(layer).rstrip()
-                merged = f"{current}\n\n{content.strip()}" if current else content.strip()
+                addition = content.strip()
+                if layer == "mangzhong" and not addition.lstrip().startswith("#"):
+                    section_title = str(title or "").strip() or f"芒种补记｜{cst_today()}"
+                    addition = f"## {section_title}\n\n{addition}"
+                merged = f"{current}\n\n{addition}" if current else addition
                 result = self.update_layer(layer, merged)
             else:
                 result = self.update_layer(layer, content)

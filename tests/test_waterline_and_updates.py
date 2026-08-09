@@ -81,8 +81,16 @@ class SimplifiedToolsAndEditTests(unittest.TestCase):
         self.assertEqual(0, self.store.read(layers=["ferry"], include_closed=True)["count"])
 
     def test_document_layers_append_replace_but_cannot_delete(self) -> None:
-        self.store.edit("add", "mangzhong", content="追加段落")
-        self.assertEqual("mangzhong\n\n追加段落\n", (self.data_dir / "mangzhong.md").read_text(encoding="utf-8"))
+        self.store.edit("add", "mangzhong", title="新的来时路", content="追加段落")
+        self.assertEqual(
+            "mangzhong\n\n## 新的来时路\n\n追加段落\n",
+            (self.data_dir / "mangzhong.md").read_text(encoding="utf-8"),
+        )
+
+        self.store.edit("add", "mangzhong", content="没有标题的补记")
+        appended = (self.data_dir / "mangzhong.md").read_text(encoding="utf-8")
+        self.assertIn("## 芒种补记｜", appended)
+        self.assertTrue(appended.endswith("没有标题的补记\n"))
 
         self.store.edit("update", "mangzhong", content="完整替换")
         self.assertEqual("完整替换\n", (self.data_dir / "mangzhong.md").read_text(encoding="utf-8"))

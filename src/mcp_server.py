@@ -97,7 +97,7 @@ TOOLS = [
     },
     {
         "name": "edit",
-        "description": "Add, update, or delete summer content. Document layers lixia/xiaoman/mangzhong support add (append) and update (replace), but never delete. Item layers xiazhi/xiaoshu/rain/ferry support add/update/delete by item_id. sea is strictly read-only.",
+        "description": "Add, update, or delete summer content. Document layers lixia/xiaoman/mangzhong support add (append) and update (replace), but never delete; give mangzhong additions a concise title so each one becomes a visible section. Item layers xiazhi/xiaoshu/rain/ferry support add/update/delete by item_id. sea is strictly read-only.",
         "inputSchema": {
             "type": "object",
             "properties": {
