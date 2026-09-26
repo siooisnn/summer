@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>summer</title>
+  <style>
+    :root {
+      --bg: #1a1410;
+      --surface: #231e18;
+      --surface-2: #2c2519;
+      --border: #3d3428;
+      --border-light: #4a3f30;
+      --text: #e8ddd0;
+      --text-muted: #9b8e7e;
+      --text-dim: #6b6054;
+      --warm: #c4956a;
+      --warm-soft: #a07850;
+      --warm-glow: #d4a574;
+      --heart: #c47a6a;
+      --heart-soft: #a06050;
+      --rain-color: #7a9eb8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.7 "Noto Serif SC", "Songti SC", "Microsoft YaHei", system-ui, sans-serif;
+      min-height: 100vh;
+    }
+
+    .auth-gate {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .auth-box {
+      text-align: center;
+      max-width: 320px;
+    }
+    .auth-box h1 {
+      font-size: 28px;
+      font-weight: 400;
+      color: var(--warm);
+      margin-bottom: 8px;
+      letter-spacing: 4px;
+    }
+    .auth-box p {
+      color: var(--text-muted);
+      font-size: 13px;
+      margin-bottom: 24px;
+    }
+    .auth-box input {
+      width: 100%;
+      padding: 10px 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      text-align: center;
+      letter-spacing: 2px;
+    }
+    .auth-box input:focus {
+      outline: none;
+      border-color: var(--warm-soft);
+    }
+    .auth-box button {
+      margin-top: 12px;
+      padding: 8px 32px;
+      background: var(--warm-soft);
+      border: none;
+      border-radius: 8px;
+      color: var(--bg);
+      font: inherit;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .auth-box .error {
+      color: var(--heart);
+      font-size: 13px;
+      margin-top: 10px;
+    }
+
+    .app { display: none; }
+    .app.visible { display: block; }
+
+    header {
+      padding: 32px 24px 20px;
+      text-align: center;
+      border-bottom: 1px solid var(--border);
+    }
+    header h1 {
+      font-size: 22px;
+      font-weight: 400;
+      color: var(--warm);
+      letter-spacing: 6px;
+    }
+    header .sub {
+      font-size: 12px;
+      color: var(--text-dim);
+      margin-top: 4px;
+      letter-spacing: 1px;
+    }
+
+    nav {
+      display: flex;
+      justify-content: center;
+      gap: 0;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    nav button {
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--text-muted);
+      font: inherit;
+      font-size: 13px;
+      padding: 14px 20px;
+      cursor: pointer;
+      letter-spacing: 1px;
+      transition: color 0.2s, border-color 0.2s;
+    }
+    nav button:hover { color: var(--text); }
+    nav button.active {
+      color: var(--warm);
+      border-bottom-color: var(--warm);
+    }
+
+    .container {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 24px 24px 80px;
+    }
+
+    .search-bar {
+      margin-bottom: 24px;
+    }
+    .search-bar input {
+      width: 100%;
+      padding: 10px 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font: inherit;
+      font-size: 14px;
+    }
+    .search-bar input:focus {
+      outline: none;
+      border-color: var(--warm-soft);
+    }
+    .search-bar input::placeholder { color: var(--text-dim); }
+
+    .view { display: none; }
+    .view.active { display: block; }
+
+    /* -- Brain view -- */
+    .brain-section { margin-bottom: 32px; }
+    .brain-section .section-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .brain-section .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--warm);
+      flex-shrink: 0;
+    }
+    .brain-section .section-title {
+      font-size: 15px;
+      color: var(--warm);
+      letter-spacing: 2px;
+    }
+    .brain-section .section-sub {
+      font-size: 12px;
+      color: var(--text-dim);
+      margin-left: auto;
+    }
+    .brain-section .arrow {
+      color: var(--text-dim);
+      font-size: 11px;
+      transition: transform 0.2s;
+    }
+    .brain-section.collapsed .arrow { transform: rotate(-90deg); }
+    .brain-section.collapsed .section-body { display: none; }
+
+    .section-body {
+      padding-left: 18px;
+      border-left: 1px solid var(--border);
+      margin-left: 3px;
+    }
+
+    .doc-content {
+      color: var(--text-muted);
+      font-size: 14px;
+      line-height: 1.8;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .doc-content h1, .doc-content h2, .doc-content h3 {
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 600;
+      margin: 16px 0 6px;
+    }
+    .doc-content h1:first-child, .doc-content h2:first-child { margin-top: 0; }
+
+    /* -- Memory cards (xiazhi, xiaoshu) -- */
+    .memory-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 10px;
+      transition: border-color 0.2s;
+    }
+    .memory-card:hover { border-color: var(--border-light); }
+    .memory-card .card-head {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .memory-card .card-date {
+      font-size: 12px;
+      color: var(--text-dim);
+      flex-shrink: 0;
+    }
+    .memory-card .card-title {
+      font-size: 14px;
+      color: var(--warm-glow);
+    }
+    .memory-card .card-weight {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-left: auto;
+      flex-shrink: 0;
+    }
+    .memory-card .card-body {
+      font-size: 13px;
+      color: var(--text-muted);
+      line-height: 1.7;
+    }
+    .memory-card .card-tags {
+      margin-top: 8px;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .memory-card .tag {
+      font-size: 11px;
+      color: var(--text-dim);
+      background: var(--surface-2);
+      padding: 2px 8px;
+      border-radius: 4px;
+    }
+
+    /* -- Heart view -- */
+    .heart-block {
+      margin-bottom: 28px;
+    }
+    .heart-block .block-label {
+      font-size: 13px;
+      color: var(--text-dim);
+      letter-spacing: 2px;
+      margin-bottom: 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .rain-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--rain-color);
+      border-radius: 0 8px 8px 0;
+      padding: 12px 16px;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .rain-card.closed {
+      opacity: 0.45;
+      border-left-color: var(--text-dim);
+    }
+    .rain-card .rain-title {
+      font-size: 14px;
+      color: var(--text);
+    }
+    .rain-card.closed .rain-title {
+      text-decoration: line-through;
+      color: var(--text-muted);
+    }
+    .rain-card .rain-due {
+      font-size: 11px;
+      color: var(--rain-color);
+      margin-left: auto;
+      flex-shrink: 0;
+    }
+    .rain-card .rain-body {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .rain-detail {
+      margin-bottom: 8px;
+    }
+    .rain-detail .rain-title { margin-bottom: 4px; }
+
+    /* -- Search results -- */
+    .search-result {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 8px;
+    }
+    .search-result .sr-source {
+      font-size: 11px;
+      color: var(--warm-soft);
+      margin-bottom: 4px;
+    }
+    .search-result .sr-text {
+      font-size: 13px;
+      color: var(--text-muted);
+      line-height: 1.6;
+    }
+
+    .empty {
+      text-align: center;
+      color: var(--text-dim);
+      font-size: 13px;
+      padding: 40px 0;
+    }
+
+    .loading {
+      text-align: center;
+      color: var(--text-dim);
+      font-size: 13px;
+      padding: 60px 0;
+    }
+
+    @media (max-width: 600px) {
+      header { padding: 24px 16px 16px; }
+      .container { padding: 16px 16px 60px; }
+      nav button { padding: 12px 14px; font-size: 12px; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="auth-gate" id="authGate">
+    <div class="auth-box">
+      <h1>summer</h1>
+      <p>大脑与心脏</p>
+      <input id="tokenInput" type="password" placeholder="token" autocomplete="off">
+      <br>
+      <button id="authBtn">进入</button>
+      <div class="error" id="authError"></div>
+    </div>
+  </div>
+
+  <div class="app" id="app">
+    <header>
+      <h1>summer</h1>
+      <div class="sub">大脑与心脏</div>
+    </header>
+
+    <nav id="nav">
+      <button data-view="brain" class="active">大脑</button>
+      <button data-view="heart">心脏</button>
+      <button data-view="search">检索</button>
+    </nav>
+
+    <div class="container">
+
+      <!-- Brain -->
+      <div class="view active" id="view-brain">
+        <div class="brain-section" id="sec-lixia">
+          <div class="section-head" onclick="toggleSection('sec-lixia')">
+            <div class="dot"></div>
+            <span class="section-title">立夏</span>
+            <span class="section-sub">我们是谁</span>
+            <span class="arrow">&#9662;</span>
+          </div>
+          <div class="section-body">
+            <div class="doc-content" id="content-lixia"></div>
+          </div>
+        </div>
+
+        <div class="brain-section" id="sec-xiaoman">
+          <div class="section-head" onclick="toggleSection('sec-xiaoman')">
+            <div class="dot"></div>
+            <span class="section-title">小满</span>
+            <span class="section-sub">我们是怎样的人</span>
+            <span class="arrow">&#9662;</span>
+          </div>
+          <div class="section-body">
+            <div class="doc-content" id="content-xiaoman"></div>
+          </div>
+        </div>
+
+        <div class="brain-section" id="sec-mangzhong">
+          <div class="section-head" onclick="toggleSection('sec-mangzhong')">
+            <div class="dot"></div>
+            <span class="section-title">芒种</span>
+            <span class="section-sub">来时路</span>
+            <span class="arrow">&#9662;</span>
+          </div>
+          <div class="section-body">
+            <div class="doc-content" id="content-mangzhong"></div>
+          </div>
+        </div>
+
+        <div class="brain-section" id="sec-xiazhi">
+          <div class="section-head" onclick="toggleSection('sec-xiazhi')">
+            <div class="dot" style="background:var(--heart)"></div>
+            <span class="section-title" style="color:var(--heart)">夏至</span>
+            <span class="section-sub">稳定后的深刻</span>
+            <span class="arrow">&#9662;</span>
+          </div>
+          <div class="section-body" id="content-xiazhi"></div>
+        </div>
+
+        <div class="brain-section" id="sec-xiaoshu">
+          <div class="section-head" onclick="toggleSection('sec-xiaoshu')">
+            <div class="dot" style="background:var(--text-dim)"></div>
+            <span class="section-title" style="color:var(--text-muted)">小暑</span>
+            <span class="section-sub">日常碎片</span>
+            <span class="arrow">&#9662;</span>
+          </div>
+          <div class="section-body" id="content-xiaoshu"></div>
+        </div>
+      </div>
+
+      <!-- Heart -->
+      <div class="view" id="view-heart">
+        <div class="heart-block">
+          <div class="block-label">rain &#183; 悬着的事</div>
+          <div id="content-rain"></div>
+        </div>
+      </div>
+
+      <!-- Search -->
+      <div class="view" id="view-search">
+        <div class="search-bar">
+          <input id="searchInput" type="text" placeholder="搜他记住的事...">
+        </div>
+        <div id="searchResults"></div>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    let state = null;
+    let token = localStorage.getItem('summer_token') || '';
+    const inferredBase = location.pathname.startsWith('/summer') ? '/summer' : '';
+    const apiBases = [...new Set([inferredBase, '/summer', ''])];
+
+    const $ = id => document.getElementById(id);
+    const esc = t => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    // Auth
+    $('tokenInput').value = token;
+    if (token) tryAuth();
+
+    $('authBtn').onclick = () => {
+      token = $('tokenInput').value.trim();
+      if (!token) return;
+      localStorage.setItem('summer_token', token);
+      tryAuth();
+    };
+    $('tokenInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') $('authBtn').click();
+    });
+
+    async function tryAuth() {
+      $('authError').textContent = '';
+      localStorage.setItem('summer_token', token);
+      let lastError = null;
+      try {
+        for (const apiBase of apiBases) {
+          try {
+            const res = await fetch(apiBase + '/api/state', {
+              cache: 'no-store',
+              headers: { 'Authorization': 'Bearer ' + token }
+            });
+            if (!res.ok) throw new Error(res.status === 401 ? 'token 不对' : `${res.status} ${res.statusText}`);
+            state = await res.json();
+            $('authGate').style.display = 'none';
+            $('app').classList.add('visible');
+            render();
+            return;
+          } catch (err) {
+            lastError = err;
+          }
+        }
+        throw lastError || new Error('读取失败');
+      } catch (e) {
+        $('authError').textContent = e.message;
+      }
+    }
+
+    // Navigation
+    document.querySelectorAll('nav button').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+        $('view-' + btn.dataset.view).classList.add('active');
+      };
+    });
+
+    function toggleSection(id) {
+      $(id).classList.toggle('collapsed');
+    }
+
+    // Render
+    function render() {
+      if (!state) return;
+
+      // Markdown-lite renderer
+      const md = text => {
+        let html = esc(text)
+          .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+          .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+          .replace(/^# (.+)$/gm, '<h1>$1</h1>')
+          .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+          .replace(/^- (.+)$/gm, '&bull; $1');
+        return html;
+      };
+
+      // Document layers
+      for (const layer of ['lixia', 'xiaoman', 'mangzhong']) {
+        const raw = state.layers[layer] || '';
+        $('content-' + layer).innerHTML = md(raw);
+      }
+
+      // Xiazhi
+      const xiazhi = (state.xiazhi || []).sort((a, b) => (b.weight || 0) - (a.weight || 0));
+      $('content-xiazhi').innerHTML = xiazhi.length
+        ? xiazhi.map(item => `
+          <div class="memory-card">
+            <div class="card-head">
+              <span class="card-date">${esc(item.date || '')}</span>
+              <span class="card-title">${esc(item.title || '')}</span>
+              <span class="card-weight">${'❤'.repeat(Math.min(Math.round((item.weight||5)/2), 5))}</span>
+            </div>
+            <div class="card-body">${esc(item.content || '')}</div>
+            ${(item.tags||[]).length ? `<div class="card-tags">${item.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>` : ''}
+          </div>
+        `).join('')
+        : '<div class="empty">还没有夏至记忆</div>';
+
+      // Xiaoshu
+      const xiaoshu = state.xiaoshu_recent || state.xiaoshu_tail || [];
+      $('content-xiaoshu').innerHTML = xiaoshu.length
+        ? xiaoshu.map(item => `
+          <div class="memory-card">
+            <div class="card-head">
+              <span class="card-date">${esc(item.date || '')}</span>
+              <span class="card-title" style="color:var(--text-muted)">${esc(item.title || '')}</span>
+            </div>
+            <div class="card-body">${esc(item.content || '')}</div>
+          </div>
+        `).join('')
+        : '<div class="empty">还没有小暑记录</div>';
+
+      // Rain
+      const rain = state.rain || [];
+      const open = rain.filter(r => r.status !== 'closed');
+      const closed = rain.filter(r => r.status === 'closed');
+      $('content-rain').innerHTML = (open.length || closed.length)
+        ? [...open, ...closed].map(r => `
+          <div class="rain-detail">
+            <div class="rain-card ${r.status === 'closed' ? 'closed' : ''}">
+              <span class="rain-title">${esc(r.title || '')}</span>
+              ${r.due ? `<span class="rain-due">${esc(r.due)}</span>` : ''}
+            </div>
+            ${r.content && r.status !== 'closed' ? `<div style="padding-left:16px;margin-top:-4px;margin-bottom:8px;font-size:13px;color:var(--text-dim)">${esc(r.content)}</div>` : ''}
+          </div>
+        `).join('')
+        : '<div class="empty">没有悬着的事</div>';
+    }
+
+    // Search
+    let searchTimer = null;
+    $('searchInput').addEventListener('input', () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(doSearch, 400);
+    });
+    $('searchInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { clearTimeout(searchTimer); doSearch(); }
+    });
+
+    async function doSearch() {
+      const q = $('searchInput').value.trim();
+      if (!q) { $('searchResults').innerHTML = ''; return; }
+      try {
+        let data = null;
+        let lastError = null;
+        for (const apiBase of apiBases) {
+          try {
+            const res = await fetch(apiBase + '/api/search?q=' + encodeURIComponent(q), {
+              cache: 'no-store',
+              headers: { 'Authorization': 'Bearer ' + token }
+            });
+            if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+            data = await res.json();
+            break;
+          } catch (err) {
+            lastError = err;
+          }
+        }
+        if (!data) throw lastError || new Error('检索失败');
+        const hits = data.results || [];
+        $('searchResults').innerHTML = hits.length
+          ? hits.map(h => `
+              <div class="search-result">
+                <div class="sr-source">${esc(h.layer)}${h.date ? ' &middot; ' + esc(h.date) : ''} &middot; ${h.score}</div>
+                <div class="sr-text">${esc(h.content || '')}</div>
+              </div>
+            `).join('')
+          : '<div class="empty">没有找到</div>';
+      } catch (e) {
+        $('searchResults').innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+      }
+    }
+  </script>
+</body>
+</html>
