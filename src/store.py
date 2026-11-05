@@ -8,12 +8,14 @@ import zipfile
 from datetime import date, datetime, timezone, timedelta
 from io import BytesIO
 from pathlib import Path
+from threading import RLock
 from typing import Any
 from xml.etree import ElementTree
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data"
+TOOL_EDIT_LOCK = RLock()
 
 
 LAYER_FILENAMES = {
@@ -855,6 +857,28 @@ class SummerStore:
             write_text(path, "\n".join(json.dumps(row, ensure_ascii=False) for row in kept) + ("\n" if kept else ""))
             return {"deleted": item_id}
         raise KeyError(item_id)
+
+    def edit_from_tool(self, action: str, layer: str, old_content: str | None = None, **fields: Any) -> dict[str, Any]:
+        """MCP may append or patch identity documents, never replace them wholesale."""
+        with TOOL_EDIT_LOCK:
+            return self._edit_from_tool(action, layer, old_content, **fields)
+
+    def _edit_from_tool(self, action: str, layer: str, old_content: str | None, **fields: Any) -> dict[str, Any]:
+        action = action.strip().lower()
+        layer = layer.strip().lower()
+        if layer in {"lixia", "xiaoman"} and action == "update":
+            current = self.layer_text(layer)
+            content = fields.get("content")
+            if not isinstance(old_content, str) or not old_content.strip():
+                raise ValueError("old_content is required: read the layer, then replace one exact fragment")
+            if old_content.strip() == current.strip():
+                raise ValueError("whole-document replacement is not allowed for lixia/xiaoman")
+            if current.count(old_content) != 1:
+                raise ValueError("old_content must match exactly once; read the current layer again")
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("replacement content cannot be empty")
+            fields["content"] = current.replace(old_content, content, 1)
+        return self.edit(action, layer, **fields)
 
     def edit(
         self,

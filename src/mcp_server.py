@@ -97,7 +97,7 @@ TOOLS = [
     },
     {
         "name": "edit",
-        "description": "Add, update, or delete summer content. Document layers lixia/xiaoman/mangzhong support add (append) and update (replace), but never delete; give mangzhong additions a concise title so each one becomes a visible section. Item layers xiazhi/xiaoshu/rain/ferry support add/update/delete by item_id. sea is strictly read-only.",
+        "description": "Add, update, or delete summer content. For lixia/xiaoman, add appends; update requires old_content matching exactly one existing fragment and content as its replacement. Never replace the whole document or delete these layers. Read first. mangzhong supports append and replace, never delete; give additions a concise title. Item layers xiazhi/xiaoshu/rain/ferry support add/update/delete by item_id. sea is strictly read-only.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -106,6 +106,7 @@ TOOLS = [
                 "item_id": {"type": "string", "default": ""},
                 "title": {"type": "string"},
                 "content": {"type": "string"},
+                "old_content": {"type": "string", "description": "For lixia/xiaoman update only: exact existing fragment to replace, never the entire document."},
                 "source": {"type": "string", "default": "manual"},
                 "weight": {"type": "integer", "minimum": 1, "maximum": 10},
                 "tags": {"type": "array", "items": {"type": "string"}},
@@ -376,9 +377,10 @@ class SummerMCPHandler(BaseHTTPRequestHandler):
                 )
                 if key in args
             }
-            result = store.edit(
+            result = store.edit_from_tool(
                 action=str(args["action"]),
                 layer=str(args["layer"]),
+                old_content=args.get("old_content"),
                 **optional,
             )
             return tool_text(json.dumps(result, ensure_ascii=False, indent=2))
