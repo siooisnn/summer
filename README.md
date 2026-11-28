@@ -1,5 +1,7 @@
 # summer
 
+Current hosting, SSH and backup details: [docs/operations.md](docs/operations.md) (verified 2026-11-28).
+
 summer is a memory system. It does not belong to Claude, iooi, Telegram, or any other entrance — entrances change; the memory source must never split.
 
 Its goal is not to store as much as possible, but to let a new window know, before anything else:
@@ -61,9 +63,15 @@ Five tools are exposed now:
 
 ## Backups
 
-`data/` is backed up on the VPS at `/opt/summer-backups/`. The current schedule creates two full snapshots per day and keeps the latest 30 archives.
+`data/` lives on AWS Lightsail at `/opt/summer/data`. Local snapshots go to
+`/opt/summer-backups/`, twice daily at 03:20 and 19:20 UTC, keeping the latest 30 archives.
 
-An encrypted offsite job can be run with `/opt/summer/scripts/backup_summer_offsite.sh`. It encrypts `data/` before uploading to the private backup repository. The VPS stores only the recipient certificate and repository deploy key; the recovery private key must remain outside the VPS.
+An encrypted offsite job is scheduled daily at 03:40 UTC via
+`/opt/summer/scripts/backup_summer_offsite.sh`. It encrypts `data/` before uploading
+to the private backup repository. The recovery private key remains outside the server.
+Check logs and the backup repository to confirm each run succeeded.
+
+See [docs/operations.md](docs/operations.md) for migration archives and recovery boundaries.
 
 The code lives here; the life lives there.
 
